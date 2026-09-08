@@ -1,6 +1,6 @@
 //{{NO_DEPENDENCIES}}
 // Microsoft Visual C++ generated include file.
-// Used by DX9_BullySE.rc
+// Used by BullySE-ImGui-DX9.rc
 //
 #define IDR_WAVE1                       101
 #define IDR_WAVE2                       102

@@ -21,7 +21,7 @@
 #include "../ext/imgui/imgui_impl_win32.h"
 #include "../ext/imgui/imgui_impl_dx9.h"
 #include "gui.h"
-#include "font.h"
+#include "../ext/assets/font.h"
 
 // Function for access rights to a specific memory with specific length ... setting bytes / hook/inject
 bool Hook(void* hookAddress, void* functionA, int length)
