@@ -1,0 +1,605 @@
+#include "hooks.h"
+#include "gui.h"
+
+#include <stdexcept>
+#include <intrin.h>
+#include <dinput.h>
+
+#include "../ext/minhook/minhook.h"
+
+#include "../ext/imgui/imgui.h"
+#include "../ext/imgui/imgui_impl_win32.h"
+#include "../ext/imgui/imgui_impl_dx9.h"
+
+void hooks::Setup()
+{
+	if (MH_Initialize())
+		throw std::runtime_error("Unable to initialize minhook");
+
+	if (MH_CreateHook(
+		VirtualFunction(gui::device, 42),
+		&EndScene,
+		reinterpret_cast<void**>(&EndSceneOriginal)
+	)) throw std::runtime_error("Unable to hook EndScene()");
+	
+	if (MH_CreateHook(
+		VirtualFunction(gui::device, 16),
+		&Reset,
+		reinterpret_cast<void**>(&ResetOriginal)
+	)) throw std::runtime_error("Unable to hook Reset()");
+
+	if (MH_EnableHook(MH_ALL_HOOKS))
+		throw std::runtime_error("Unable to enable hooks");
+
+	gui::DestroyDirectX();
+}
+void hooks::Destroy() noexcept
+{
+	MH_DisableHook(MH_ALL_HOOKS);
+	MH_RemoveHook(MH_ALL_HOOKS);
+	MH_Uninitialize();
+}
+
+long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
+{
+	IDirect3DSurface9* currentRT = nullptr;
+	IDirect3DSurface9* backBuffer = nullptr;
+
+	// Get the currently bound render target (slot 0 = main color buffer)
+	device->GetRenderTarget(0, &currentRT);
+
+	// Get the real backbuffer
+	device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer);
+
+	bool isBackBuffer = (currentRT == backBuffer);
+
+	// Release refs (Get* adds a ref)
+	if (currentRT) currentRT->Release();
+	if (backBuffer) backBuffer->Release();
+
+	if (gui::open && isBackBuffer)
+		gui::Render();
+	
+	static const auto returnAddress = _ReturnAddress();
+	const auto result = EndSceneOriginal(device, device);
+
+	// stop endscene from getting called twice (Cazz's code)
+	/*if (_ReturnAddress() != returnAddress)
+		return result;*/
+
+	if (!gui::setup)
+		gui::SetupMenu(device);
+		
+	// Toggle GUI
+	if (GetAsyncKeyState(VK_INSERT) & 0x8000) {
+		if (!insertLast) {
+			gui::open = !gui::open;
+			insertLast = true;
+		}
+	}
+	else {
+		insertLast = false;
+	}
+	
+	if (gui::open)
+	{
+		DWORD mouseDevicePtr = *(DWORD*)(modulebase + 0x1CCECF8);
+		DWORD keyboardDevicePtr = *(DWORD*)(modulebase + 0x1CCECF4);
+
+		// Unacquire the mouse
+		if (mouseDevicePtr)
+		{
+			IDirectInputDevice8W* mouseDevice = (IDirectInputDevice8W*)((DWORD)mouseDevicePtr);
+			mouseDevice->Unacquire();
+		}
+
+		// Unacquire the keyboard
+		if (keyboardDevicePtr)
+		{
+			IDirectInputDevice8W* keyboardDevice = (IDirectInputDevice8W*)((DWORD)keyboardDevicePtr);
+			keyboardDevice->Unacquire();
+		}
+
+	}
+
+	// Hotkeys - while Alt key not held down //
+	if (!(GetAsyncKeyState(VK_MENU) & 0x8000))
+	{
+		if (GetAsyncKeyState(VK_NUMPAD0) & 0x8000) {
+			if (!num0Last) {
+				toggle0 = !toggle0;  // Godmode
+				PlayToggleSound(toggle0);
+				num0Last = true;
+			}
+		}
+		else {
+			num0Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD1) & 0x8000) {
+			if (!num1Last) {
+				toggle1_0 = !toggle1_0;  // Super Damage
+				PlayToggleSound(toggle1_0);
+				num1Last = true;
+			}
+		}
+		else {
+			num1Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD2) & 0x8000) {
+			if (!num2Last) {
+				toggle1_1 = !toggle1_1;  // Ultra Damage
+				PlayToggleSound(toggle1_1);
+				num2Last = true;
+			}
+		}
+		else {
+			num2Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD3) & 0x8000) {
+			if (!num3Last) {
+				toggle2 = !toggle2;  // Reverse Damage
+				PlayToggleSound(toggle2);
+				num3Last = true;
+			}
+		}
+		else {
+			num3Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD4) & 0x8000) {
+			if (!num4Last) {
+				toggle3 = !toggle3;  // Infinite Ammo
+				PlayToggleSound(toggle3);
+				num4Last = true;
+			}
+		}
+		else {
+			num4Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD5) & 0x8000) {
+			if (!num5Last) {
+				toggle4 = !toggle4;  // Freeze Trouble Meter
+				PlayToggleSound(toggle4);
+				num5Last = true;
+			}
+		}
+		else {
+			num5Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD6) & 0x8000) {
+			if (!num6Last) {
+				toggle5 = !toggle5;  // Vehicle Speed
+				PlayToggleSound(toggle5);
+				num6Last = true;
+			}
+		}
+		else {
+			num6Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD7) & 0x8000) {
+			if (!num7Last) {
+				Give_Tickets();
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				num7Last = true;
+			}
+		}
+		else {
+			num7Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD8) & 0x8000) {
+			if (!num8Last) {
+				toggle7 = !toggle7;  // Fly/Super Run
+				PlayToggleSound(toggle7);
+				num8Last = true;
+			}
+		}
+		else {
+			num8Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD9) & 0x8000) {
+			if (!num9Last) {
+				toggle15 = !toggle15;  // No-Clip
+				PlayToggleSound(toggle15);
+				num9Last = true;
+			}
+		}
+		else {
+			num9Last = false;
+		}
+
+		if (!(GetAsyncKeyState(VK_CONTROL) & 0x8000))
+		{
+			// F1-F6 keys
+			if (GetAsyncKeyState(VK_F1) & 0x8000) {
+				if (!f1Last) {
+					toggle12_0 = !toggle12_0;  // Freeze English Class Timer
+					PlayToggleSound(toggle12_0);
+					f1Last = true;
+				}
+			}
+			else {
+				f1Last = false;
+			}
+
+			if (GetAsyncKeyState(VK_F2) & 0x8000) {
+				if (!f2Last) {
+					toggle12_1 = !toggle12_1;  // Freeze Biology Class Timer
+					PlayToggleSound(toggle12_1);
+					f2Last = true;
+				}
+			}
+			else {
+				f2Last = false;
+			}
+
+			if (GetAsyncKeyState(VK_F3) & 0x8000) {
+				if (!f3Last) {
+					toggle12_2 = !toggle12_2;  // Freeze Geography Class Timer
+					PlayToggleSound(toggle12_2);
+					f3Last = true;
+				}
+			}
+			else {
+				f3Last = false;
+			}
+
+			if (GetAsyncKeyState(VK_F4) & 0x8000) {
+				if (!f4Last) {
+					toggle12_3 = !toggle12_3;  // Freeze Math Class Timer
+					PlayToggleSound(toggle12_3);
+					f4Last = true;
+				}
+			}
+			else {
+				f4Last = false;
+			}
+
+			if (GetAsyncKeyState(VK_F5) & 0x8000) {
+				if (!f5Last) {
+					toggle12_4 = !toggle12_4;  // Music Class Ez Progress %
+					PlayToggleSound(toggle12_4);
+					f5Last = true;
+				}
+			}
+			else {
+				f5Last = false;
+			}
+
+			if (GetAsyncKeyState(VK_F6) & 0x8000) {
+				if (!f6Last) {
+					ForwardTime();
+					PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+					f6Last = true;
+				}
+			}
+			else {
+				f6Last = false;
+			}
+		}  // End CTRL key not held
+	}  // End ALT key not held
+
+	// Hotkeys when ALT key is held
+	if (GetAsyncKeyState(VK_MENU) & 0x8000)
+	{
+		if (GetAsyncKeyState(VK_NUMPAD0) & 0x8000) {
+			if (!altNum0Last) {
+				AddMoney250();  // Add $250,000 money
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				altNum0Last = true;
+			}
+		}
+		else {
+			altNum0Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD1) & 0x8000) {
+			if (!altNum1Last) {
+				Get_All_Weapons(); // Give Weapons & Ammo
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				altNum1Last = true;
+			}
+		}
+		else {
+			altNum1Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD2) & 0x8000) {
+			if (!altNum2Last) {
+				toggle10 = !toggle10;  // Unlock All Weapons and Secret Weapons
+				PlayToggleSound(toggle10);
+				altNum2Last = true;
+			}
+		}
+		else {
+			altNum2Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD3) & 0x8000) {
+			if (!altNum3Last) {
+				toggle11 = !toggle11;  // Unlock All Collectibles
+				PlayToggleSound(toggle11);
+				altNum3Last = true;
+			}
+		}
+		else {
+			altNum3Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD4) & 0x8000) {
+			if (!altNum4Last) {
+				toggle12 = !toggle12;  // Classroom Cheats checkbox
+				PlayToggleSound(toggle12);
+				altNum4Last = true;
+			}
+		}
+		else {
+			altNum4Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD5) & 0x8000) {
+			if (!altNum5Last) {
+				toggle13 = !toggle13;  // Freeze Game Clock
+				PlayToggleSound(toggle13);
+				altNum5Last = true;
+			}
+		}
+		else {
+			altNum5Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD6) & 0x8000) {
+			if (!altNum6Last) {
+				toggle14 = !toggle14;  // No HUD
+				PlayToggleSound(toggle14);
+				altNum6Last = true;
+			}
+		}
+		else {
+			altNum6Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD7) & 0x8000) {
+			if (!altNum7Last) {
+				InstantLawnMow(); // Easy Lawn Mowing progress
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				altNum7Last = true;
+			}
+		}
+		else {
+			altNum7Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD8) & 0x8000) {
+			if (!altNum8Last) {
+				Refill_Health();
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				altNum8Last = true;
+			}
+		}
+		else {
+			altNum8Last = false;
+		}
+
+		if (GetAsyncKeyState(VK_NUMPAD9) & 0x8000) {
+			if (!altNum9Last) {
+				Pickup_Collectible();  // Teleport to Collectible (by proximity)
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				altNum9Last = true;
+			}
+		}
+		else {
+			altNum9Last = false;
+		}
+	}  // End ALT key held
+	
+	// When CTRL key is held
+	if (GetAsyncKeyState(VK_CONTROL) & 0x8000)
+	{
+		// Save Location
+		if (GetAsyncKeyState(VK_F1) & 0x8000)
+		{
+			if (!ctrlF1Last) {
+				SaveLocation();  // Save Location
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				ctrlF1Last = true;
+			}
+		}
+		else {
+			ctrlF1Last = false;
+		}
+
+		// Teleport to Saved Location
+		if (GetAsyncKeyState(VK_F2) & 0x8000)
+		{
+			if (!ctrlF2Last) {
+				LoadLocation();  // Teleport to Saved Location
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				ctrlF2Last = true;
+			}
+		}
+		else {
+			ctrlF2Last = false;
+		}
+
+		// Undo Teleport
+		if (GetAsyncKeyState(VK_F3) & 0x8000)
+		{
+			if (!ctrlF3Last) {
+				UndoLocation();  // Undo Teleport
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				ctrlF3Last = true;
+			}
+		}
+		else {
+			ctrlF3Last = false;
+		}
+	}  // End CTRL key held
+
+	// Teleport keys with various modifier combos (T, Left Alt, Right Alt, Left Ctrl, Right Ctrl)
+	// T + Subtract/Add
+	if (GetAsyncKeyState('T') & 0x8000)
+	{
+		// Teleport Transistor - Decrement
+		if (GetAsyncKeyState(VK_SUBTRACT) & 0x8000)
+		{
+			if (!tMinusLast) {
+				Teleport_Transistor(false);
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				tMinusLast = true;
+			}
+		}
+		else {
+			tMinusLast = false;
+		}
+
+		// Teleport Transistor - Increment
+		if (GetAsyncKeyState(VK_ADD) & 0x8000)
+		{
+			if (!tPlusLast) {
+				Teleport_Transistor(true);
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				tPlusLast = true;
+			}
+		}
+		else {
+			tPlusLast = false;
+		}
+	}
+
+	// Left Alt + Subtract/Add
+	if (GetAsyncKeyState(VK_LMENU) & 0x8000)
+	{
+		if (GetAsyncKeyState(VK_SUBTRACT) & 0x8000)
+		{
+			if (!lAltMinusLast) {
+				Teleport_Rubberband(false);
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				lAltMinusLast = true;
+			}
+		}
+		else {
+			lAltMinusLast = false;
+		}
+
+		if (GetAsyncKeyState(VK_ADD) & 0x8000)
+		{
+			if (!lAltPlusLast) {
+				Teleport_Rubberband(true);
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				lAltPlusLast = true;
+			}
+		}
+		else {
+			lAltPlusLast = false;
+		}
+	}
+
+	// Right Alt + Subtract/Add
+	if (GetAsyncKeyState(VK_RMENU) & 0x8000)
+	{
+		if (GetAsyncKeyState(VK_SUBTRACT) & 0x8000)
+		{
+			if (!rAltMinusLast) {
+				Teleport_GnG(false);
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				rAltMinusLast = true;
+			}
+		}
+		else {
+			rAltMinusLast = false;
+		}
+
+		if (GetAsyncKeyState(VK_ADD) & 0x8000)
+		{
+			if (!rAltPlusLast) {
+				Teleport_GnG(true);
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				rAltPlusLast = true;
+			}
+		}
+		else {
+			rAltPlusLast = false;
+		}
+	}
+
+	// Left Ctrl + Subtract/Add
+	if (GetAsyncKeyState(VK_LCONTROL) & 0x8000)
+	{
+		if (GetAsyncKeyState(VK_SUBTRACT) & 0x8000)
+		{
+			if (!lCtrlMinusLast) {
+				Teleport_Gnome(false);
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				lCtrlMinusLast = true;
+			}
+		}
+		else {
+			lCtrlMinusLast = false;
+		}
+
+		if (GetAsyncKeyState(VK_ADD) & 0x8000)
+		{
+			if (!lCtrlPlusLast) {
+				Teleport_Gnome(true);
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				lCtrlPlusLast = true;
+			}
+		}
+		else {
+			lCtrlPlusLast = false;
+		}
+	}
+
+	// Right Ctrl + Subtract/Add
+	if (GetAsyncKeyState(VK_RCONTROL) & 0x8000)
+	{
+		if (GetAsyncKeyState(VK_SUBTRACT) & 0x8000)
+		{
+			if (!rCtrlMinusLast) {
+				Teleport_Pump_Tomb(false);
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				rCtrlMinusLast = true;
+			}
+		}
+		else {
+			rCtrlMinusLast = false;
+		}
+
+		if (GetAsyncKeyState(VK_ADD) & 0x8000)
+		{
+			if (!rCtrlPlusLast) {
+				Teleport_Pump_Tomb(true);
+				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+				rCtrlPlusLast = true;
+			}
+		}
+		else {
+			rCtrlPlusLast = false;
+		}
+	}
+	
+	if (toggle5) {
+		Vehicle_Speed();  // gives vehicle speed
+	}
+
+	if (toggle16) {
+		Vehicle_Fly();  // makes vehicle float
+	}
+	
+	return result;
+}
+HRESULT __stdcall hooks::Reset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params) noexcept
+{
+	ImGui_ImplDX9_InvalidateDeviceObjects();
+	const auto result = ResetOriginal(device, device, params);
+	ImGui_ImplDX9_CreateDeviceObjects();
+	return result;
+}
