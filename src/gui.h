@@ -20,9 +20,13 @@ inline bool lCtrlMinusLast = false, lCtrlPlusLast = false;
 inline bool rCtrlMinusLast = false, rCtrlPlusLast = false;
 
 // Invulnerable
-	inline bool toggle17 = false;  // Invulnerable (melee attacks, grapple & projectiles)
+	inline bool toggle17 = false;  // Improved Invulnerable (full no collision)
 	//inline int JumpBack17_0{};
-	inline int JumpBack17{};
+	//inline int JumpBack17{};  // Legacy Invulnerable (punch/kick no collision, but npc can still grab)
+	inline int JumpBack17_1{};  // Improved Invulnerable (full no collision for strikes & grapples)
+	inline int JumpBack17_2{};
+	inline int JumpBack17_3{};
+
 // Godmode
 	inline int JumpBack0{};
 	inline bool toggle0 = false;  // Godmode

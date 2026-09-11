@@ -105,7 +105,8 @@ uintptr_t Get_Player_Object()  // player object only (unshared)
 //	}
 //}
 
-_declspec(naked) void TestHookCode17()  // Invulnerable (melee attacks & projectiles)
+/* LEGACY INVULNERABLE: (but npc can still grab me, Jimmy shoves them off immediately)
+_declspec(naked) void TestHookCode17()  // Legacy Invulnerable (melee attacks & projectiles)
 {
 	__asm
 	{
@@ -125,6 +126,84 @@ _declspec(naked) void TestHookCode17()  // Invulnerable (melee attacks & project
 		push ebx
 		push ebp
 		jmp[JumpBack17]
+	}
+}
+*/
+
+// IMPROVED INVULNERABLE: full no-collision for strikes & grapples.
+_declspec(naked) void TestHookCode17_1()  // Improved Invulnerable 1/3 (all three hooks are required)
+{
+	__asm
+	{
+	newmem:
+		cmp byte ptr[toggle17], 0x0
+		je code
+
+		push eax
+		mov eax, [modulebase]
+		mov eax, [eax + 0x81AEA8]
+		cmp [ebp], eax
+		jne restore
+		cmp [esp + 0x0C], eax
+		jne restore
+		mov [esp + 0x0C], edi
+
+	restore:
+		pop eax
+
+	code:
+		mov ecx, edi
+		fld dword ptr[esp + 0x68]
+		jmp[JumpBack17_1]
+	}
+}
+
+_declspec(naked) void TestHookCode17_2()  // Improved Invulnerable 2/3 (all three hooks are required)
+{
+	__asm
+	{
+	newmem:
+		mov edi, [ebp]
+		cmp byte ptr[toggle17], 0x0
+		je code
+
+		push eax
+		mov eax, [modulebase]
+		cmp edi, [eax + 0x81AEA8]
+		pop eax
+		jne code
+		xchg edi, [esp + 0x14]
+
+	code:
+		fld dword ptr[ebp + 0x4]
+		jmp[JumpBack17_2]
+	}
+}
+
+_declspec(naked) void TestHookCode17_3()  // Improved Invulnerable 3/3 (all three hooks are required)
+{
+	__asm
+	{
+	newmem:
+		cmp byte ptr[toggle17], 0x0
+		je code
+
+		push eax
+		mov eax, [modulebase]
+		mov eax, [eax + 0x81AEA8]
+		cmp [ebp], eax
+		jne restore
+		cmp [esp + 0x18], eax
+		jne restore
+		mov [esp + 0x18], edi
+
+	restore:
+		pop eax
+
+	code:
+		push -1
+		lea ecx, [esi + 0x60]
+		jmp[JumpBack17_3]
 	}
 }
 
@@ -235,23 +314,25 @@ _declspec(naked) void TestHookCode1()  // Super, Ultra Damage, Damage Multiplier
 	}
 }
 
-_declspec(naked) void TestHookCode2()  // Reverse Damage
+// ORIGINAL REVERSE DAMAGE (when enabled, npc flinching isn't reversed, however they take damage when they hit me)
+_declspec(naked) void TestHookCode2()
 {
 	__asm
 	{
-	newmem:
 		cmp byte ptr[toggle2], 0x0
 		je code
+
 		push ebx
-		mov ebx,[modulebase]
-		cmp ecx,[ebx + 0x81AEA8]  //; isPlayer check... Compare to player Game Object
+		mov ebx, [modulebase]
+		cmp ecx, [ebx + 0x81AEA8]  // victim is player
 		pop ebx
 		jne code
-		xchg ecx, [esp + 0x4]  //; [esp+4] = damager ... ecx = victim
 
-	code:
-		call [callback]
-		jmp[JumpBack2]
+		xchg ecx, [esp + 0x4]      // swap victim with attacker
+
+		code:
+		call[callback]
+			jmp[JumpBack2]
 	}
 }
 
@@ -3011,10 +3092,22 @@ void gui::Setup()
 	//JumpBack17_0 = module_address17_0 + 12; // Address + length
 	//Hook((void*)module_address17_0, (void*)TestHookCode17_0, 12);
 
-	// Invulnerable hook (melee attacks & projectiles)
+	/* LEGACY INVULNERABLE HOOK: paired with the commented TestHookCode17 above.
 	DWORD module_address17 = modulebase + 0x7B960;
-	JumpBack17 = module_address17 + 5; // Address + length
+	JumpBack17 = module_address17 + 5;
 	Hook((void*)module_address17, (void*)TestHookCode17, 5);
+	*/
+
+	// Improved Invulnerable hook (full no-collision).
+	DWORD module_address17_1 = modulebase + 0x1FA630;
+	JumpBack17_1 = module_address17_1 + 6;
+	Hook((void*)module_address17_1, (void*)TestHookCode17_1, 6);
+	DWORD module_address17_2 = modulebase + 0x1FA397;
+	JumpBack17_2 = module_address17_2 + 6;
+	Hook((void*)module_address17_2, (void*)TestHookCode17_2, 6);
+	DWORD module_address17_3 = modulebase + 0x1FA643;
+	JumpBack17_3 = module_address17_3 + 5;
+	Hook((void*)module_address17_3, (void*)TestHookCode17_3, 5);
 
 	// Godmode hook
 	DWORD module_address0 = modulebase + 0x783F0;
@@ -3029,7 +3122,7 @@ void gui::Setup()
 	// Reverse Damage hook
 	callback = modulebase + 0x7B940;
 	DWORD module_address2 = modulebase + 0x20FEE0;
-	JumpBack2 = module_address2 + 5; 
+	JumpBack2 = module_address2 + 5;
 	Hook((void*)module_address2, (void*)TestHookCode2, 5);
 
 	// Infinite Ammo hook
@@ -3394,112 +3487,121 @@ void gui::Destroy() noexcept
 	/*DWORD module_address17_0 = modulebase + 0x1F9E50;
 	setmemory_back((void*)module_address17_0, (BYTE*)"\x83\xEC\x14\x66\x81\x3D\x88\xAE\xC1\x00\xFF\xFF", 12);*/
 
-	// Invulnerable (melee attacks & projectiles)
+	/* LEGACY INVULNERABLE RESTORE: paired with the commented legacy hook above.
 	DWORD module_address17 = modulebase + 0x7B960;
 	setmemory_back((void*)module_address17, (BYTE*)"\x83\xEC\x38\x53\x55", 5);
+	*/
 
-	// Godmode
+	// Improved Invulnerable restore
+	DWORD module_address17_1 = modulebase + 0x1FA630;
+	setmemory_back((void*)module_address17_1, (BYTE*)"\x8B\xCF\xD9\x44\x24\x68", 6);
+	DWORD module_address17_2 = modulebase + 0x1FA397;
+	setmemory_back((void*)module_address17_2, (BYTE*)"\x8B\x7D\x00\xD9\x45\x04", 6);
+	DWORD module_address17_3 = modulebase + 0x1FA643;
+	setmemory_back((void*)module_address17_3, (BYTE*)"\x6A\xFF\x8D\x4E\x60", 5);
+
+	// Godmode restore
 	DWORD module_address0 = modulebase + 0x783F0;
 	setmemory_back((void*)module_address0, (BYTE*)"\x53\x8B\xD9\xD9\x83\xB8\x1C\x00\x00", 9);
 
-	// Super and Ultra Damage
+	// Super and Ultra Damage restore
 	DWORD module_address1 = modulebase + 0x78405;
 	setmemory_back((void*)module_address1, (BYTE*)"\xD9\x93\xB8\x1C\x00\x00", 6);
-	
-	// Reverse Damage
+
+	// Reverse Damage restore
 	DWORD module_address2 = modulebase + 0x20FEE0;
 	setmemory_back((void*)module_address2, (BYTE*)"\xE8\x5B\xBA\xE6\xFF", 5);
 
-	// Infinite Ammo
+	// Infinite Ammo restore
 	DWORD module_address3 = modulebase + 0x5CA38;
 	setmemory_back((void*)module_address3, (BYTE*)"\x85\xC9\x66\x89\x06", 5);
 
-		//  Freeze Trouble Meter  //
-	// Trouble Meter (access)
+		//  Freeze Trouble Meter //
+	// Trouble Meter restore (access)
 	DWORD module_address4_0 = modulebase + 0x4F49B;
 	setmemory_back((void*)module_address4_0, (BYTE*)"\x8B\xB5\x40\x1D\x00\x00", 6);
-	// Trouble Meter (write)
+	// Trouble Meter restore (write)
 	DWORD module_address4_1 = modulebase + 0x77593;
 	setmemory_back((void*)module_address4_1, (BYTE*)"\x89\x8E\x40\x1D\x00\x00", 6);
 
-	// Max Money
+	// Max Money restore
 	//DWORD module_address5 = modulebase + 0x2953EF;
 	//setmemory_back((void*)module_address5, (BYTE*)"\x8B\x91\xA0\x1C\x00\x00", 6);
 
-	// Max Tickets
+	// Max Tickets restore
 	//DWORD module_address6 = modulebase + 0x141E27;
 	//setmemory_back((void*)module_address6, (BYTE*)"\x8B\x04\x85\x60\x00\xCF\x00", 7);
 
-		//  Fly, Super Run  //
-	// View Angles
+		//  Fly, Super Run //
+	// View Angles restore
 	DWORD module_address7_0 = modulebase + 0x101B6F;
 	setmemory_back((void*)module_address7_0, (BYTE*)"\xD9\x86\xCC\x00\x00\x00", 6);
-	// Player Velocity
+	// Player Velocity restore
 	/*DWORD module_address7_1 = modulebase + 0x69B34;
 	setmemory_back((void*)module_address7_1, (BYTE*)"\xD9\x9E\x2C\x01\x00\x00", 6);*/
-	// Coordinates
+	// Coordinates restore
 	DWORD module_address7_2 = modulebase + 0x7DA5C;
 	setmemory_back((void*)module_address7_2, (BYTE*)"\xD9\x58\x08\x5F\x5E", 5);
 
-	// No-Clip
+	// No-Clip restore
 	DWORD module_address15 = modulebase + 0x2D6FB8;
 	setmemory_back((void*)module_address15, (BYTE*)"\xD9\x42\x08\xD9\x41\x0C", 6);
 
-	// Teleport to Saved Location
+	// Teleport to Saved Location restore
 	/*DWORD module_address8 = modulebase + 0x49166;
 	setmemory_back((void*)module_address8, (BYTE*)"\x8B\x40\x08\x83\x7C\x24\x38\x10", 8);*/
 	
-	// Pickup Coords (access)
+	// Pickup Coords restore (access)
 	DWORD module_address16 = modulebase + 0x14B85;
 	setmemory_back((void*)module_address16, (BYTE*)"\xD8\x62\x04\xD9\x58\x04", 6);
 	
-	// Pickup Coords 2 (write)
+	// Pickup Coords 2 restore (write)
 	/*DWORD module_address16 = modulebase + 0x12E36;
 	setmemory_back((void*)module_address16, (BYTE*)"\xD9\x5E\x38\x5E\x83\xC4\x18", 7);*/
 
-	// Unlock All Weapons and Secret Weapons
+	// Unlock All Weapons and Secret Weapons restore
 	DWORD module_address10 = modulebase + 0x5CF40;
 	setmemory_back((void*)module_address10, (BYTE*)"\x8B\x44\x24\x04\x3B\x05\x08\x41\xBF\x00", 10);
 	
-	// Unlock All Collectibles
+	// Unlock All Collectibles restore
 	DWORD module_address11 = modulebase + 0x26467;
 	setmemory_back((void*)module_address11, (BYTE*)"\x80\x7C\x69\x04\x00", 5);
 
 		//  Classroom Cheats  //
-	// Freeze English Class Timer
+	// Freeze English Class Timer restore
 	DWORD module_address12_0 = modulebase + 0x2ED069;
 	setmemory_back((void*)module_address12_0, (BYTE*)"\xD9\x96\xC8\x04\x00\x00", 6);
-	// Freeze Biology Class Timer
+	// Freeze Biology Class Timer restore
 	DWORD module_address12_1 = modulebase + 0x2E43A4;
 	setmemory_back((void*)module_address12_1, (BYTE*)"\xD9\x56\x34\xD9\x1C\x24", 6);
-	// Freeze Geography Class Timer
+	// Freeze Geography Class Timer restore
 	DWORD module_address12_2 = modulebase + 0x2F6EA0;
 	setmemory_back((void*)module_address12_2, (BYTE*)"\xD9\x5E\x34\xE8\xA8\xD2\xFF\xFF", 8);
-	// Freeze Math Class Timer
+	// Freeze Math Class Timer restore
 	DWORD module_address12_3 = modulebase + 0x2F8DE4;
 	setmemory_back((void*)module_address12_3, (BYTE*)"\xD9\x56\x34\xD9\x1C\x24", 6);
-	// Music Class Ez Progress %
+	// Music Class Ez Progress % restore
 	DWORD module_address12_4 = modulebase + 0x2FAE50;
 	setmemory_back((void*)module_address12_4, (BYTE*)"\xD9\x94\x37\x14\x83\x00\x00", 7);
 
-	// Freeze Game Clock
+	// Freeze Game Clock restore
 	DWORD module_address13 = modulebase + 0x26135;
 	setmemory_back((void*)module_address13, (BYTE*)"\x88\x15\x4A\xEB\xBC\x00", 6);
 
-	// No HUD
+	// No HUD restore
 	DWORD module_address14 = modulebase + 0x3B01C;
 	setmemory_back((void*)module_address14, (BYTE*)"\xE8\xCF\x9E\x0D\x00", 5);
 	
-	// Free Mouse Cursor hook (DINPUT8)
+	// Free Mouse Cursor  restore (DINPUT8)
 	/*uintptr_t functionBaseAddress = reinterpret_cast<uintptr_t>(functionAddress);
 	uintptr_t module_address9 = functionBaseAddress + 0x88A0;
 	setmemory_back((void*)module_address9, (BYTE*)"\x8B\xFF\x55\x8B\xEC", 5);*/
 
-	// Free Mouse Cursor hook (mouse disabled)
+	// Free Mouse Cursor  restore (mouse disabled)
 	/*DWORD module_address9 = modulebase + 0x10D0A5;
 	setmemory_back((void*)module_address9, (BYTE*)"\x3D\x0C\x00\x07\x80", 5);*/
 
-	// Free Mouse Cursor hook (mouse/kb disabled)
+	// Free Mouse Cursor  restore (mouse/kb disabled)
 	DWORD module_address9 = modulebase + 0x10CD30;
 	setmemory_back((void*)module_address9, (BYTE*)"\x83\xEC\x24\x53\x55", 5);
 
