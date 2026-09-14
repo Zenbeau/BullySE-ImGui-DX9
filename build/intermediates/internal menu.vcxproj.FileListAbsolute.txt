@@ -1,5 +1,0 @@
-C:\Users\zeesh\OneDrive\Documents\HAX\my_Game_Hax_Dev\MyProjects\my_ImGui_Cheats\BullySE-ImGui-DX9\build\intermediates\internal.8090E9B6.Up2Date
-C:\Users\zeesh\OneDrive\Documents\HAX\my_Game_Hax_Dev\MyProjects\my_ImGui_Cheats\BullySE-ImGui-DX9\build\D3DCompiler_43.dll
-C:\Users\zeesh\OneDrive\Documents\HAX\my_Game_Hax_Dev\MyProjects\my_ImGui_Cheats\BullySE-ImGui-DX9\build\d3dx9_43.dll
-C:\Users\zeesh\OneDrive\Documents\HAX\my_Game_Hax_Dev\MyProjects\my_ImGui_Cheats\BullySE-ImGui-DX9\build\d3dx10_43.dll
-C:\Users\zeesh\OneDrive\Documents\HAX\my_Game_Hax_Dev\MyProjects\my_ImGui_Cheats\BullySE-ImGui-DX9\build\d3dx11_43.dll

@@ -2040,14 +2040,22 @@ void Spawn_Vehicle(VEHICLES vehicle)
 }
 
 // PED Create
-typedef short(__cdecl* _PED_Create)(int a1, int modelID, float x, float y, float z, float facing);  // facing in radians -3.14 to 3.14
+typedef int(__cdecl* _PED_Create)(int a1, int modelID, float x, float y, float z, float facing);  // facing in radians -3.14 to 3.14
 _PED_Create PED_Create;
 
-typedef DWORD(__cdecl* _Get_PED_Handle)(int index);
-_Get_PED_Handle Get_PED_Handle;
+typedef uintptr_t(__cdecl* _Resolve_PED_Handle)(int pedHandle, int expectedType);
+_Resolve_PED_Handle Resolve_PED_Handle;
 
 typedef void(__thiscall* _Delete_Ped)(uintptr_t ped_handle, bool a2);
 _Delete_Ped Delete_Ped;
+
+// Converts a script-created ped (type 2) into a population-owned ambient ped
+// (type 1), including controller replacement and population bookkeeping.
+typedef void(__thiscall* _Make_PED_Ambient)(uintptr_t pedestrian, int pedType, bool releaseModelResource, bool refreshPopulationHandle);
+_Make_PED_Ambient Make_PED_Ambient;
+
+typedef void(__cdecl* _Set_Ped_Active)(uintptr_t entityState, int active);
+_Set_Ped_Active Set_Ped_Active;
 
 enum PEDS 
 {
@@ -2435,10 +2443,12 @@ void Spawn_PED(PEDS ped)
 		
 		if (Can_Spawn_Ped())
 		{
-			DWORD pedestrian = Get_PED_Handle(PED_Create(0, ped, playerX, playerY, playerZ, -1.00f));
+			uintptr_t pedestrian = Resolve_PED_Handle(PED_Create(0, ped, playerX, playerY, playerZ, -1.00f), 2);
 			if (pedestrian)
 			{
-				//*(char*)(pedestrian + 0x1570) = 1;
+				*(DWORD*)(pedestrian + 0x1338) = 0;
+				Set_Ped_Active(*(uintptr_t*)(pedestrian + 0x18), 1);
+				Make_PED_Ambient(pedestrian, 1, true, true);
 			}
 		}
 	}
@@ -3284,8 +3294,10 @@ void gui::Setup()
 	vi_list.push_back(VEHICLE_I("Dozer", DOZER));
 
 	PED_Create = (_PED_Create)(modulebase + 0x1D04C0);
-	Get_PED_Handle = (_Get_PED_Handle)(modulebase + 0x4A550);
+	Resolve_PED_Handle = (_Resolve_PED_Handle)(modulebase + 0x1C7380);
 	Delete_Ped = (_Delete_Ped)(modulebase + 0x6E110);
+	Make_PED_Ambient = (_Make_PED_Ambient)(modulebase + 0x7B7E0);
+	Set_Ped_Active = (_Set_Ped_Active)(modulebase + 0x1F2B00);
 	
 	Full_Model_Changer = (_Full_Model_Changer)(modulebase + 0x78A20);
 	Model_Changer = (_Model_Changer)(modulebase + 0x68660);
