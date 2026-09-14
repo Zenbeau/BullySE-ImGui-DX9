@@ -204,6 +204,11 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			num8Last = false;
 		}
 
+		if (toggle7)
+		{
+			Player_Speed();
+		}
+
 		if (GetAsyncKeyState(VK_NUMPAD9) & 0x8000) {
 			if (!num9Last) {
 				toggle15 = !toggle15;  // No-Clip

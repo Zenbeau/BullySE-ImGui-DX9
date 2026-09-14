@@ -63,22 +63,35 @@ inline bool rCtrlMinusLast = false, rCtrlPlusLast = false;
 inline bool MarkAsNeeded = false;  // vehicle despawn flag
 inline bool toggle5 = false;  // Vehicle Speed
 inline bool toggle16 = false;  // Vehicle Fly
+inline bool vehicleLandingRequested = false;
+inline int JumpBackVehicleGravity{};
+inline int JumpBackVehicleCamera{};
+inline uintptr_t VehicleCameraDirectionOriginal{};
+inline uintptr_t VehicleCameraBaseDirection{};
+inline uintptr_t GetGameInputValue{};
+	inline float vehicleCameraYaw{};
+	inline bool vehicleCameraOrbitActive{};
+	inline float vehicleSpeed{ 0.3f };
 
 // Fly, Super Run
-	inline int JumpBack7_0{};
-	inline int JumpBack7_1{};
-	inline int JumpBack7_2{};
-	inline float viewAngles{};
+	inline int JumpBack7_0{}; // View Angles
+	//inline int JumpBack7_1{}; // Player Velocity
+	inline int JumpBack7_2{}; // Fly/Super Run
+	inline int JumpBackFlyVertical{};
+	inline float viewAngles{}; // still being used in no-clip so don't remove
 	inline uintptr_t viewAngles2{};
-	inline float pCoords1{};
-	inline float speed{ 0.7f };
-	inline float double_speed{ 1.4f };
-	inline float negative_float{ -1.0f };
-	inline int store_value{};
+	//inline float pCoords1{};
+	inline float playerSpeed{ 0.3f };
+	inline float currentPlayerVerticalVelocity{};
+	inline float currentPlayerForwardVelocityX{};
+	inline float currentPlayerForwardVelocityY{};
+	inline bool playerForwardVelocityActive{};
+	inline float negative_float{ -1.0f }; // still being used in no-clip so don't remove
+	//inline int store_value{};
 	inline bool toggle7 = false;  // Fly, Super Run
 // No-Clip
 	inline int JumpBack15{};
-	inline float speed2{ 0.09f };
+	inline float speed2{ 0.05f };
 	inline int store_value2{};
 	inline bool toggle15 = false;  // No-Clip
 // Teleport to Saved Location
@@ -147,6 +160,7 @@ void Give_Individual_Weapon(int selectedItem4);
 void SaveLocation();
 void LoadLocation();
 void UndoLocation();
+void Player_Speed();
 void Vehicle_Speed();
 void Vehicle_Fly();
 void Refill_Health();

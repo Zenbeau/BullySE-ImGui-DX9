@@ -4,6 +4,7 @@
 #include <ctime>
 #include <windows.h>
 #include <cstdint>
+#include <cmath>
 
 #include <fstream>   // for std::ifstream
 #include <string>    // for std::string, std::getline
@@ -460,109 +461,202 @@ void UndoLocation()
 	}
 }
 
+struct GameVector3
+{
+	float x;
+	float y;
+	float z;
+};
+
+typedef int(__cdecl* _IsCollisionLineClear)(GameVector3* start, GameVector3* end, unsigned int mask);
+
+bool IsVehicleDescentClear(uintptr_t vehiclePhysics, const GameVector3& start, float downwardStep)
+{
+	if (downwardStep >= 0.0f)
+		return true;
+
+	GameVector3 offsets[5]{
+		{ 0.0f, 0.0f, 0.0f },
+		{ 0.30f, 0.0f, 0.0f },
+		{ -0.30f, 0.0f, 0.0f },
+		{ 0.0f, 0.30f, 0.0f },
+		{ 0.0f, -0.30f, 0.0f }
+	};
+
+	uintptr_t* ignoredEntity = (uintptr_t*)(modulebase + 0x81AE70);
+	const uintptr_t previousIgnoredEntity = *ignoredEntity;
+	*ignoredEntity = vehiclePhysics;
+
+	_IsCollisionLineClear isLineClear = (_IsCollisionLineClear)(modulebase + 0x617D0);
+	bool clear = true;
+	for (const GameVector3& offset : offsets)
+	{
+		GameVector3 rayStart{ start.x + offset.x, start.y + offset.y, start.z + offset.z };
+		GameVector3 rayEnd{ rayStart.x, rayStart.y, rayStart.z + downwardStep };
+		// Ground/static objects only. Forward and upward coordinate movement do
+		// not use collision queries.
+		if (!isLineClear(&rayStart, &rayEnd, 0x09))
+		{
+			clear = false;
+			break;
+		}
+	}
+
+	*ignoredEntity = previousIgnoredEntity;
+	return clear;
+}
+
+bool GetCurrentVehicleMovementData(uintptr_t& vehiclePhysics, float*& coordinates)
+{
+	uintptr_t player = *(uintptr_t*)(modulebase + 0x81AEA8);
+	if (!player)
+		return false;
+
+	uintptr_t vehicleController = *(uintptr_t*)(player + 0x278);
+	if (!vehicleController)
+		return false;
+
+	vehiclePhysics = *(uintptr_t*)(vehicleController + 0x8);
+	if (!vehiclePhysics)
+		return false;
+
+	uintptr_t transform = *(uintptr_t*)(vehiclePhysics + 0x14);
+	coordinates = transform ? (float*)(transform + 0x30) : (float*)(vehiclePhysics + 0x4);
+	return true;
+}
+
 void Vehicle_Speed()
 {
-	float speed{ 0.4f };   // for coords
-	//float speed2{ 0.02f };  // for z vel
-	uintptr_t Coords_Base = mem::FindAddress(modulebase + 0x81AEA8, { 0x430, 0x114, 0x8, 0x14, 0x0 });
-	uintptr_t Vel_Base = mem::FindAddress(modulebase + 0x81AEA8, { 0x278, 0x8, 0x0 });
-	uintptr_t Current_Veh_ptr = mem::FindAddress(modulebase + 0x81AEA8, { 0x278 });
+	float currentSpeed = vehicleSpeed;
 
 	if (GetAsyncKeyState('T'))  // Speed up
 	{
-		speed = 2.0f;
-		//speed2 = 0.25f;
+		currentSpeed = vehicleSpeed * 2.0f;
 	}
 	else if (GetAsyncKeyState('G'))  // Slow down
 	{
-		speed = 0.1f;
+		currentSpeed = vehicleSpeed * 0.5f;
 	}
 
-	if (GetAsyncKeyState(VK_LSHIFT))  // Forwards
+	const bool settlingOnGround = vehicleLandingRequested && (GetAsyncKeyState(VK_CAPITAL) & 0x8000);
+	if ((GetAsyncKeyState(VK_LSHIFT) & 0x8000) && viewAngles2 && !settlingOnGround)  // Forwards
 	{
-		if (Coords_Base && viewAngles2 && Current_Veh_ptr)
+		uintptr_t vehiclePhysics{};
+		float* coordinates{};
+		if (GetCurrentVehicleMovementData(vehiclePhysics, coordinates))
 		{
-			DWORD current_Veh = *(DWORD*)(uintptr_t)Current_Veh_ptr;
-
-			if (current_Veh)  // 00000000 value means player is not in a vehicle currently
-			{
-				float VectorX = *(float*)(uintptr_t)(viewAngles2 + 0xCC + 0x4);
-				float VectorY = *(float*)(uintptr_t)(viewAngles2 + 0xCC + 0x8);
-
-				float posx = *(float*)((uintptr_t)Coords_Base + 0x30);
-				float posy = *(float*)((uintptr_t)Coords_Base + 0x34);
-
-				*(float*)((uintptr_t)Coords_Base + 0x30) = posx + speed * (VectorX * -1.0f);
-				*(float*)((uintptr_t)Coords_Base + 0x34) = posy + speed * (VectorY * -1.0f);
-			}
-		}
-	}
-
-	if (GetAsyncKeyState(VK_SPACE))  // Upwards
-	{
-		if (Coords_Base && Current_Veh_ptr)
-		{
-			DWORD current_Veh = *(DWORD*)(uintptr_t)Current_Veh_ptr;
-
-			if (current_Veh)  // 00000000 value means player is not in a vehicle currently
-			{
-				float posz = *(float*)((uintptr_t)Coords_Base + 0x38);
-				*(float*)((uintptr_t)Coords_Base + 0x38) = posz + speed;
-			}
-		}
-	}
-
-	if (GetAsyncKeyState(VK_CAPITAL))  // Downwards
-	{
-		if (Vel_Base && Current_Veh_ptr)
-		{
-			DWORD current_Veh = *(DWORD*)(uintptr_t)Current_Veh_ptr;
-
-			if (current_Veh)  // 00000000 value means player is not in a vehicle currently
-			{
-				float velz = *(float*)((uintptr_t)Vel_Base + 0x12C);
-				*(float*)((uintptr_t)Vel_Base + 0x12C) = velz - speed;
-			}
+			float VectorX = *(float*)(uintptr_t)(viewAngles2 + 0xCC + 0x4);
+			float VectorY = *(float*)(uintptr_t)(viewAngles2 + 0xCC + 0x8);
+			coordinates[0] += currentSpeed * -VectorX;
+			coordinates[1] += currentSpeed * -VectorY;
 		}
 	}
 }
 
 void Vehicle_Fly()
 {
-	float speed{ 0.4f };
-	uintptr_t Vel_Base = mem::FindAddress(modulebase + 0x81AEA8, { 0x278, 0x8, 0x0 });
-	uintptr_t Current_Veh_ptr = mem::FindAddress(modulebase + 0x81AEA8, { 0x278 });
+	float currentSpeed = vehicleSpeed;
+	vehicleLandingRequested = false;
 
 	if (GetAsyncKeyState('T'))  // Speed up
 	{
-		speed = 2.0f;
+		currentSpeed = vehicleSpeed * 5.0f;
 	}
 	else if (GetAsyncKeyState('G'))  // Slow down
 	{
-		speed = 0.1f;
+		currentSpeed = vehicleSpeed * 0.25f;
 	}
 
-	if (Vel_Base)
+	float verticalMovement = 0.0f;
+	if (GetAsyncKeyState(VK_SPACE) & 0x8000)  // Upwards
+		verticalMovement = currentSpeed;
+	else if (GetAsyncKeyState(VK_CAPITAL) & 0x8000)  // Downwards
+		verticalMovement = -currentSpeed;
+
+	uintptr_t vehiclePhysics{};
+	float* coordinates{};
+	if (!GetCurrentVehicleMovementData(vehiclePhysics, coordinates))
+		return;
+
+	if (verticalMovement != 0.0f)
 	{
-		float velz = *(float*)((uintptr_t)Vel_Base + 0x12C);
-		if (velz < 0)
+		if (verticalMovement > 0.0f)
 		{
-			*(float*)((uintptr_t)Vel_Base + 0x12C) = velz * 0;  // makes vehicle float
+			coordinates[2] += verticalMovement;
 		}
-	}
-
-	if (GetAsyncKeyState(VK_CAPITAL))  // Downwards
-	{
-		if (Vel_Base && Current_Veh_ptr)
+		else
 		{
-			DWORD current_Veh = *(DWORD*)(uintptr_t)Current_Veh_ptr;
-
-			if (current_Veh)  // 00000000 value means player is not in a vehicle currently
+			GameVector3 start{ coordinates[0], coordinates[1], coordinates[2] };
+			if (IsVehicleDescentClear(vehiclePhysics, start, verticalMovement))
 			{
-				float velz = *(float*)((uintptr_t)Vel_Base + 0x12C);
-				*(float*)((uintptr_t)Vel_Base + 0x12C) = velz - speed;
+				coordinates[2] += verticalMovement;
+			}
+			else
+			{
+				// Once the wider downward probe reaches ground, stop forward writes and
+				// let the game's normal collision response settle the bike for exit.
+				vehicleLandingRequested = true;
+				return;
 			}
 		}
+	}
+
+	// Movement itself is coordinate-based. Clear accumulated gravity only while
+	// hovering or while an explicit coordinate step was accepted.
+	*(float*)(vehiclePhysics + 0x12C) = 0.0f;
+	*(float*)(vehiclePhysics + 0x1704) = 0.0f;
+	*(float*)(vehiclePhysics + 0x1710) = 0.0f;
+}
+
+typedef void(__thiscall* _VehicleCameraDirection)(uintptr_t camera);
+typedef void(__thiscall* _VehicleCameraBaseDirection)(uintptr_t camera, float* direction);
+typedef float(__cdecl* _GetGameInputValue)(int action, int controller);
+
+void __fastcall UpdateVehicleCameraOrbit(uintptr_t camera)
+{
+	((_VehicleCameraDirection)VehicleCameraDirectionOriginal)(camera);
+
+	if (!toggle5 && !toggle16)
+	{
+		vehicleCameraOrbitActive = false;
+		return;
+	}
+
+	float baseDirection[3]{};
+	((_VehicleCameraBaseDirection)VehicleCameraBaseDirection)(camera, baseDirection);
+
+	float* cameraDirection = (float*)(camera + 0x10);
+	if (!vehicleCameraOrbitActive)
+	{
+		const float dot = baseDirection[0] * cameraDirection[0] + baseDirection[1] * cameraDirection[1];
+		const float cross = baseDirection[0] * cameraDirection[1] - baseDirection[1] * cameraDirection[0];
+		vehicleCameraYaw = std::atan2(cross, dot);
+		vehicleCameraOrbitActive = true;
+	}
+
+	const float horizontalInput = ((_GetGameInputValue)GetGameInputValue)(0x12, 0);
+	if (std::fabs(horizontalInput) > 0.001f)
+	{
+		vehicleCameraYaw += horizontalInput * 0.08f;
+		if (vehicleCameraYaw > 3.14159265f)
+			vehicleCameraYaw -= 6.28318531f;
+		else if (vehicleCameraYaw < -3.14159265f)
+			vehicleCameraYaw += 6.28318531f;
+	}
+
+	const float cosine = std::cos(vehicleCameraYaw);
+	const float sine = std::sin(vehicleCameraYaw);
+	cameraDirection[0] = baseDirection[0] * cosine - baseDirection[1] * sine;
+	cameraDirection[1] = baseDirection[0] * sine + baseDirection[1] * cosine;
+	cameraDirection[2] = baseDirection[2];
+}
+
+_declspec(naked) void VehicleCameraDirectionHook()
+{
+	__asm
+	{
+		call UpdateVehicleCameraOrbit
+		jmp[JumpBackVehicleCamera]
 	}
 }
 
@@ -710,6 +804,161 @@ _declspec(naked) void TestHookCode7_0()  // View Angles
 //	}
 //}
 
+// Fly/Super Run
+void Player_Speed()
+{
+	float currentSpeed = playerSpeed;
+
+	if (GetAsyncKeyState('T') & 0x8000)  // Speed up
+	{
+		currentSpeed = playerSpeed * 2.0f;
+	}
+	else if (GetAsyncKeyState('G') & 0x8000)  // Slow down
+	{
+		currentSpeed = playerSpeed * 0.2f;
+	}
+
+	currentPlayerVerticalVelocity = 0.0f;
+	if (GetAsyncKeyState(VK_SPACE) & 0x8000)  // Upwards
+	{
+		currentPlayerVerticalVelocity = currentSpeed;
+	}
+	else if (GetAsyncKeyState(VK_CAPITAL) & 0x8000)  // Downwards
+	{
+		currentPlayerVerticalVelocity = -currentSpeed;
+	}
+
+	playerForwardVelocityActive = false;
+	if ((GetAsyncKeyState(VK_LSHIFT) & 0x8000) && viewAngles2)  // Forwards
+	{
+		float VectorX = *(float*)(viewAngles2 + 0xCC + 0x4);
+		float VectorY = *(float*)(viewAngles2 + 0xCC + 0x8);
+		currentPlayerForwardVelocityX = currentSpeed * (VectorX * -1.0f);
+		currentPlayerForwardVelocityY = currentSpeed * (VectorY * -1.0f);
+		playerForwardVelocityActive = true;
+	}
+
+}
+
+void __fastcall ApplyFlyPhysicsVelocity(uintptr_t entity)
+{
+	if (!entity)
+		return;
+
+	uintptr_t player = *(uintptr_t*)(modulebase + 0x81AEA8);
+	if (!player)
+		return;
+
+	if (entity == player)
+	{
+		if (toggle7)
+		{
+			*(float*)(entity + 0x12C) = currentPlayerVerticalVelocity;
+			*(float*)(entity + 0x1704) = currentPlayerVerticalVelocity;
+			*(float*)(entity + 0x1710) = currentPlayerVerticalVelocity;
+
+			if (playerForwardVelocityActive)
+			{
+				*(float*)(entity + 0x124) = currentPlayerForwardVelocityX;
+				*(float*)(entity + 0x128) = currentPlayerForwardVelocityY;
+				*(float*)(entity + 0x1708) = currentPlayerForwardVelocityX;
+				*(float*)(entity + 0x170C) = currentPlayerForwardVelocityY;
+			}
+		}
+		else if (toggle15)
+		{
+			*(float*)(entity + 0x12C) = 0.0f;
+			*(float*)(entity + 0x1704) = 0.0f;
+			*(float*)(entity + 0x1710) = 0.0f;
+		}
+	}
+}
+
+_declspec(naked) void FlyPhysicsVelocityHook()
+{
+	__asm
+	{
+		pushad
+		mov ecx, esi
+		call ApplyFlyPhysicsVelocity
+		popad
+		test byte ptr[esi + 0x1BD], 0x1
+		jmp[JumpBack7_2]
+	}
+}
+
+_declspec(naked) void FinalVerticalFlyVelocityHook()
+{
+	__asm
+	{
+		cmp byte ptr[toggle7], 0x1
+		jne CheckNoClipVertical
+		push ebx
+		mov ebx, [modulebase]
+		cmp esi, [ebx + 0x81AEA8]
+		pop ebx
+		je ApplyFinalPlayerVertical
+
+	CheckNoClipVertical:
+		cmp byte ptr[toggle15], 0x1
+		jne OriginalFinalVerticalLoad
+		push ebx
+		mov ebx, [modulebase]
+		cmp esi, [ebx + 0x81AEA8]
+		pop ebx
+		je ApplyFinalZeroVertical
+
+	ApplyFinalPlayerVertical:
+		fld dword ptr[currentPlayerVerticalVelocity]
+		fst dword ptr[esi + 0x12C]
+		fstp dword ptr[esi + 0x1704]
+		jmp OriginalFinalVerticalLoad
+
+	ApplyFinalZeroVertical:
+		fldz
+		fst dword ptr[esi + 0x12C]
+		fstp dword ptr[esi + 0x1704]
+
+	OriginalFinalVerticalLoad:
+		fld dword ptr[esi + 0x1704]
+		jmp[JumpBackFlyVertical]
+	}
+}
+
+_declspec(naked) void VehicleGravityHook()
+{
+	__asm
+	{
+		cmp byte ptr[toggle16], 0x1
+		jne OriginalVehicleGravityCode
+		cmp byte ptr[vehicleLandingRequested], 0x1
+		je OriginalVehicleGravityCode
+
+		push eax
+		mov eax, [modulebase]
+		mov eax, [eax + 0x81AEA8]
+		test eax, eax
+		jz VehicleGravityMismatch
+		mov eax, [eax + 0x278]
+		test eax, eax
+		jz VehicleGravityMismatch
+		mov eax, [eax + 0x8]
+		cmp esi, eax
+		jne VehicleGravityMismatch
+
+		// This runs immediately after the vehicle calculates gravity and before
+		// its velocity is integrated into the transform.
+		mov dword ptr[esi + 0x12C], 0x00000000
+
+	VehicleGravityMismatch:
+		pop eax
+
+	OriginalVehicleGravityCode:
+		fld dword ptr[esi + 0x154]
+		jmp[JumpBackVehicleGravity]
+	}
+}
+
 _declspec(naked) void TestHookCode7_2()  // Fly, Super Run
 {
 	__asm
@@ -718,12 +967,37 @@ _declspec(naked) void TestHookCode7_2()  // Fly, Super Run
 		cmp byte ptr[toggle15], 0x1
 		je NopToFloat
 		cmp byte ptr[toggle7], 0x1
-		je Fly
-		
+		je FreezePlayerZ
+		cmp byte ptr[toggle16], 0x1
+		je CheckCurrentVehicle
+
 		//push ebx
 		//lea ebx,[eax+0x0]
 		//mov [pCoords1],ebx  // injection copy
 		//pop ebx
+		jmp code
+
+	FreezePlayerZ:
+		push ebx
+		mov ebx, [modulebase]
+		cmp esi, [ebx + 0x81AEA8]
+		pop ebx
+		je SkipZWrite
+		jmp code
+
+	CheckCurrentVehicle:
+		push ebx
+		mov ebx, [modulebase]
+		mov ebx, [ebx + 0x81AEA8]
+		test ebx, ebx
+		jz VehicleMismatch
+		mov ebx, [ebx + 0x278]
+		cmp esi, ebx
+		jne VehicleMismatch
+		pop ebx
+		jmp SkipZWrite
+	VehicleMismatch:
+		pop ebx
 		jmp code
 
 	NopToFloat:
@@ -732,306 +1006,311 @@ _declspec(naked) void TestHookCode7_2()  // Fly, Super Run
 		cmp esi, [ebx + 0x81AEA8]
 		pop ebx
 		jne code
-		//  fstp dword ptr [eax+0x08]  // Nop to make player Float in Air
+	SkipZWrite:
+		fstp st(0)  // discard the calculated Z while keeping the x87 stack balanced
 		pop edi
 		pop esi
 		jmp[JumpBack7_2]
 	
-	Fly:
-		cmp[eax + 0x1C], 0xC2AA20
-		jne code
-		pushad
-		push 0xA0  // VK_LSHIFT - Left Shift key (Forward hotkey)
-		call GetAsyncKeyState
-		shr ax, 0xF
-		cmp al, 1
-		popad
-		je forward
+			//Fly:
+			//	// fstp dword ptr[eax + 0x08] // Nop to make player Float in Air
+			//	pop edi
+			//	pop esi
+			//	jmp[JumpBack7_2]
+	//	cmp[eax + 0x1C], 0xC2AA20
+	//	jne code
+	//	pushad
+	//	push 0xA0  // VK_LSHIFT - Left Shift key (Forward hotkey)
+	//	call GetAsyncKeyState
+	//	shr ax, 0xF
+	//	cmp al, 1
+	//	popad
+	//	je forward
 
-		pushad
-		push 0x20  // VK_SPACE - Spacebar key (Upward hotkey)
-		call GetAsyncKeyState
-		shr ax, 0xF
-		cmp al, 1
-		popad
-		je upward
+	//	pushad
+	//	push 0x20  // VK_SPACE - Spacebar key (Upward hotkey)
+	//	call GetAsyncKeyState
+	//	shr ax, 0xF
+	//	cmp al, 1
+	//	popad
+	//	je upward
 
-		pushad
-		push 0x14  // VK_CAPITAL - Caps Lock key (Downward hotkey)
-		call GetAsyncKeyState
-		shr ax, 0xF
-		cmp al, 1
-		popad
-		je downward
-			
-		//  fstp dword ptr [eax+0x08]  // original code | nopping Z coordinate to make player float
-		pop edi
-		pop esi
-		jmp[JumpBack7_2]
+	//	pushad
+	//	push 0x14  // VK_CAPITAL - Caps Lock key (Downward hotkey)
+	//	call GetAsyncKeyState
+	//	shr ax, 0xF
+	//	cmp al, 1
+	//	popad
+	//	je downward
+	//		
+	//	//  fstp dword ptr [eax+0x08]  // original code | nopping Z coordinate to make player float
+	//	pop edi
+	//	pop esi
+	//	jmp[JumpBack7_2]
 
-	forward:
-		pushad
-		push 0x20  // VK_SPACE - Spacebar key
-		call GetAsyncKeyState
-		shr ax, 0xF
-		cmp al, 1
-		popad
-		je forward_up
+	//forward:
+	//	pushad
+	//	push 0x20  // VK_SPACE - Spacebar key
+	//	call GetAsyncKeyState
+	//	shr ax, 0xF
+	//	cmp al, 1
+	//	popad
+	//	je forward_up
 
-		pushad
-		push 0x14  // VK_CAPITAL - Caps Lock key
-		call GetAsyncKeyState
-		shr ax, 0xF
-		cmp al, 1
-		popad
-		je forward_down
+	//	pushad
+	//	push 0x14  // VK_CAPITAL - Caps Lock key
+	//	call GetAsyncKeyState
+	//	shr ax, 0xF
+	//	cmp al, 1
+	//	popad
+	//	je forward_down
 
-		pushad
-		push 'T'  // Speed up
-		call GetAsyncKeyState
-		shr ax, 0xF
-		cmp al, 1
-		popad
-		je forward2
+	//	pushad
+	//	push 'T'  // Speed up
+	//	call GetAsyncKeyState
+	//	shr ax, 0xF
+	//	cmp al, 1
+	//	popad
+	//	je forward2
 
-		push ebx
-		mov ebx, [viewAngles]
-		fld[ebx + 0x4]             //<-- load yaw vectorX
-		fmul[negative_float]    //<-- multiply vectorX by -1 cuz it's inverted
-		fmul[speed]				//<-- multiply vectorX by your speed modifier
-		fstp[store_value]         //<-- temporarily store calculated values from above
-		fld[eax + 0x0]             //<-- load player's x coordinates
-		fadd[store_value]         //<-- add stored calculated values
-		fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
+	//	push ebx
+	//	mov ebx, [viewAngles]
+	//	fld[ebx + 0x4]             //<-- load yaw vectorX
+	//	fmul[negative_float]    //<-- multiply vectorX by -1 cuz it's inverted
+	//	fmul[speed]				//<-- multiply vectorX by your speed modifier
+	//	fstp[store_value]         //<-- temporarily store calculated values from above
+	//	fld[eax + 0x0]             //<-- load player's x coordinates
+	//	fadd[store_value]         //<-- add stored calculated values
+	//	fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
 
-		mov ebx, [viewAngles]
-		fld[ebx + 0x8]             //<-- load yaw vectorY
-		fmul[negative_float]	 //<-- multiply vectorY by -1 cuz it's inverted
-		fmul[speed]				 //<-- multiply vectorY by your speed modifier
-		fstp[store_value]         //<-- temporarily store calculated values from above
-		fld[eax + 0x4]             //<-- load player's y coordinates
-		fadd[store_value]         //<-- add stored calculated values
-		fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
-		pop ebx
+	//	mov ebx, [viewAngles]
+	//	fld[ebx + 0x8]             //<-- load yaw vectorY
+	//	fmul[negative_float]	 //<-- multiply vectorY by -1 cuz it's inverted
+	//	fmul[speed]				 //<-- multiply vectorY by your speed modifier
+	//	fstp[store_value]         //<-- temporarily store calculated values from above
+	//	fld[eax + 0x4]             //<-- load player's y coordinates
+	//	fadd[store_value]         //<-- add stored calculated values
+	//	fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
+	//	pop ebx
 
-		//  fstp dword ptr [eax+0x08]  // nop out Z coordinate to freeze player in the air
-		pop edi
-		pop esi
-		jmp[JumpBack7_2]
-	
-	forward_up:
-		// the following is to fly upward while also moving forward
-		push ebx
-		mov ebx, [viewAngles]
-		fld[ebx + 0x4]             //<-- load yaw vectorX
-		fmul[negative_float]	  //<-- multiply vectorX by -1 cuz it's inverted
-		fmul[speed]				 //<-- multiply vectorX by your speed modifier
-		fstp[store_value]         //<-- temporarily store calculated values from above
-		fld[eax + 0x0]             //<-- load player's x coordinates
-		fadd[store_value]         //<-- add stored calculated values
-		fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
+	//	//  fstp dword ptr [eax+0x08]  // nop out Z coordinate to freeze player in the air
+	//	pop edi
+	//	pop esi
+	//	jmp[JumpBack7_2]
+	//
+	//forward_up:
+	//	// the following is to fly upward while also moving forward
+	//	push ebx
+	//	mov ebx, [viewAngles]
+	//	fld[ebx + 0x4]             //<-- load yaw vectorX
+	//	fmul[negative_float]	  //<-- multiply vectorX by -1 cuz it's inverted
+	//	fmul[speed]				 //<-- multiply vectorX by your speed modifier
+	//	fstp[store_value]         //<-- temporarily store calculated values from above
+	//	fld[eax + 0x0]             //<-- load player's x coordinates
+	//	fadd[store_value]         //<-- add stored calculated values
+	//	fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
 
-		mov ebx, [viewAngles]
-		fld[ebx + 0x8]             //<-- load yaw vectorY
-		fmul[negative_float]	  //<-- multiply vectorY by -1 cuz it's inverted
-		fmul[speed]				  //<-- multiply vectorY by your speed modifier
-		fstp[store_value]         //<-- temporarily store calculated values from above
-		fld[eax + 0x4]             //<-- load player's y coordinates
-		fadd[store_value]         //<-- add stored calculated values
-		fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
-		pop ebx
+	//	mov ebx, [viewAngles]
+	//	fld[ebx + 0x8]             //<-- load yaw vectorY
+	//	fmul[negative_float]	  //<-- multiply vectorY by -1 cuz it's inverted
+	//	fmul[speed]				  //<-- multiply vectorY by your speed modifier
+	//	fstp[store_value]         //<-- temporarily store calculated values from above
+	//	fld[eax + 0x4]             //<-- load player's y coordinates
+	//	fadd[store_value]         //<-- add stored calculated values
+	//	fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
+	//	pop ebx
 
-		// the following is to fly upward while also moving forward
-		fld dword ptr[eax + 0x8]            //<-- load player z coordinate
-		fadd[speed]							 //<-- add speed modifier to bring player up
-		fstp dword ptr[eax + 0x8]
-		pop edi
-		pop esi
-		jmp[JumpBack7_2]
+	//	// the following is to fly upward while also moving forward
+	//	fld dword ptr[eax + 0x8]            //<-- load player z coordinate
+	//	fadd[speed]							 //<-- add speed modifier to bring player up
+	//	fstp dword ptr[eax + 0x8]
+	//	pop edi
+	//	pop esi
+	//	jmp[JumpBack7_2]
 
-	forward_down:
-		// the following is to fly downward while also moving forward
-		push ebx
-		mov ebx, [viewAngles]
-		fld[ebx + 0x4]             //<-- load yaw vectorX
-		fmul[negative_float]	  //<-- multiply vectorX by -1 cuz it's inverted
-		fmul[speed]				 //<-- multiply vectorX by your speed modifier
-		fstp[store_value]         //<-- temporarily store calculated values from above
-		fld[eax + 0x0]             //<-- load player's x coordinates
-		fadd[store_value]         //<-- add stored calculated values
-		fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
+	//forward_down:
+	//	// the following is to fly downward while also moving forward
+	//	push ebx
+	//	mov ebx, [viewAngles]
+	//	fld[ebx + 0x4]             //<-- load yaw vectorX
+	//	fmul[negative_float]	  //<-- multiply vectorX by -1 cuz it's inverted
+	//	fmul[speed]				 //<-- multiply vectorX by your speed modifier
+	//	fstp[store_value]         //<-- temporarily store calculated values from above
+	//	fld[eax + 0x0]             //<-- load player's x coordinates
+	//	fadd[store_value]         //<-- add stored calculated values
+	//	fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
 
-		mov ebx, [viewAngles]
-		fld[ebx + 0x8]             //<-- load yaw vectorY
-		fmul[negative_float]	  //<-- multiply vectorY by -1 cuz it's inverted
-		fmul[speed]					//<-- multiply vectorY by your speed modifier
-		fstp[store_value]         //<-- temporarily store calculated values from above
-		fld[eax + 0x4]             //<-- load player's y coordinates
-		fadd[store_value]         //<-- add stored calculated values
-		fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
-		pop ebx
+	//	mov ebx, [viewAngles]
+	//	fld[ebx + 0x8]             //<-- load yaw vectorY
+	//	fmul[negative_float]	  //<-- multiply vectorY by -1 cuz it's inverted
+	//	fmul[speed]					//<-- multiply vectorY by your speed modifier
+	//	fstp[store_value]         //<-- temporarily store calculated values from above
+	//	fld[eax + 0x4]             //<-- load player's y coordinates
+	//	fadd[store_value]         //<-- add stored calculated values
+	//	fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
+	//	pop ebx
 
-		// the following is to fly downward while also moving forward
-		fld dword ptr[eax + 0x8]            //<-- load player z coordinate
-		fsub[speed]							//<-- subtract speed modifier to bring player down
-		fstp dword ptr[eax + 0x8]
-		pop edi
-		pop esi
-		jmp[JumpBack7_2]
+	//	// the following is to fly downward while also moving forward
+	//	fld dword ptr[eax + 0x8]            //<-- load player z coordinate
+	//	fsub[speed]							//<-- subtract speed modifier to bring player down
+	//	fstp dword ptr[eax + 0x8]
+	//	pop edi
+	//	pop esi
+	//	jmp[JumpBack7_2]
 
-	upward:
-		pushad
-		push 'T'  // Speed up
-		call GetAsyncKeyState
-		shr ax, 0xF
-		cmp al, 1
-		popad
-		je upward2
-		
-		// the following is to fly upwards only
-		fld dword ptr[eax + 0x8]             //<-- load player z coordinate
-		fadd[speed]							 //<-- add speed modifier to bring player up
-		fstp dword ptr[eax + 0x8]
-		pop edi
-		pop esi
-		jmp[JumpBack7_2]
+	//upward:
+	//	pushad
+	//	push 'T'  // Speed up
+	//	call GetAsyncKeyState
+	//	shr ax, 0xF
+	//	cmp al, 1
+	//	popad
+	//	je upward2
+	//	
+	//	// the following is to fly upwards only
+	//	fld dword ptr[eax + 0x8]             //<-- load player z coordinate
+	//	fadd[speed]							 //<-- add speed modifier to bring player up
+	//	fstp dword ptr[eax + 0x8]
+	//	pop edi
+	//	pop esi
+	//	jmp[JumpBack7_2]
 
-	downward:
-		pushad
-		push 'T'  // Speed up
-		call GetAsyncKeyState
-		shr ax, 0xF
-		cmp al, 1
-		popad
-		je downward2
-		
-		// the following is to fly downwards only
-		fld dword ptr[eax + 0x8]			 //<-- load player z coordinate
-		fsub[speed]							 //<-- add speed modifier to bring player up
-		fstp dword ptr[eax + 0x8]
-		pop edi
-		pop esi
-		jmp[JumpBack7_2]
-					
-	forward2:
-		pushad
-		push 0x20  // VK_SPACE - Spacebar key
-		call GetAsyncKeyState
-		shr ax, 0xF
-		cmp al, 1
-		popad
-		je forward_up2
+	//downward:
+	//	pushad
+	//	push 'T'  // Speed up
+	//	call GetAsyncKeyState
+	//	shr ax, 0xF
+	//	cmp al, 1
+	//	popad
+	//	je downward2
+	//	
+	//	// the following is to fly downwards only
+	//	fld dword ptr[eax + 0x8]			 //<-- load player z coordinate
+	//	fsub[speed]							 //<-- add speed modifier to bring player up
+	//	fstp dword ptr[eax + 0x8]
+	//	pop edi
+	//	pop esi
+	//	jmp[JumpBack7_2]
+	//				
+	//forward2:
+	//	pushad
+	//	push 0x20  // VK_SPACE - Spacebar key
+	//	call GetAsyncKeyState
+	//	shr ax, 0xF
+	//	cmp al, 1
+	//	popad
+	//	je forward_up2
 
-		pushad
-		push 0x14  // VK_CAPITAL - Caps Lock key
-		call GetAsyncKeyState
-		shr ax, 0xF
-		cmp al, 1
-		popad
-		je forward_down2
+	//	pushad
+	//	push 0x14  // VK_CAPITAL - Caps Lock key
+	//	call GetAsyncKeyState
+	//	shr ax, 0xF
+	//	cmp al, 1
+	//	popad
+	//	je forward_down2
 
-		push ebx
-		mov ebx, [viewAngles]
-		fld[ebx + 0x4]             //<-- load yaw vectorX
-		fmul[negative_float]    //<-- multiply vectorX by -1 cuz it's inverted
-		fmul[double_speed]			//<-- multiply vectorX by your speed modifier
-		fstp[store_value]         //<-- temporarily store calculated values from above
-		fld[eax + 0x0]             //<-- load player's x coordinates
-		fadd[store_value]         //<-- add stored calculated values
-		fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
+	//	push ebx
+	//	mov ebx, [viewAngles]
+	//	fld[ebx + 0x4]             //<-- load yaw vectorX
+	//	fmul[negative_float]    //<-- multiply vectorX by -1 cuz it's inverted
+	//	fmul[double_speed]			//<-- multiply vectorX by your speed modifier
+	//	fstp[store_value]         //<-- temporarily store calculated values from above
+	//	fld[eax + 0x0]             //<-- load player's x coordinates
+	//	fadd[store_value]         //<-- add stored calculated values
+	//	fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
 
-		mov ebx, [viewAngles]
-		fld[ebx + 0x8]             //<-- load yaw vectorY
-		fmul[negative_float]	 //<-- multiply vectorY by -1 cuz it's inverted
-		fmul[double_speed]			 //<-- multiply vectorY by your speed modifier
-		fstp[store_value]         //<-- temporarily store calculated values from above
-		fld[eax + 0x4]             //<-- load player's y coordinates
-		fadd[store_value]         //<-- add stored calculated values
-		fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
-		pop ebx
+	//	mov ebx, [viewAngles]
+	//	fld[ebx + 0x8]             //<-- load yaw vectorY
+	//	fmul[negative_float]	 //<-- multiply vectorY by -1 cuz it's inverted
+	//	fmul[double_speed]			 //<-- multiply vectorY by your speed modifier
+	//	fstp[store_value]         //<-- temporarily store calculated values from above
+	//	fld[eax + 0x4]             //<-- load player's y coordinates
+	//	fadd[store_value]         //<-- add stored calculated values
+	//	fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
+	//	pop ebx
 
-		//  fstp dword ptr [eax+0x08]  // nop out Z coordinate to freeze player in the air
-		pop edi
-		pop esi
-		jmp[JumpBack7_2]
+	//	//  fstp dword ptr [eax+0x08]  // nop out Z coordinate to freeze player in the air
+	//	pop edi
+	//	pop esi
+	//	jmp[JumpBack7_2]
 
-	forward_up2:
-		// the following is to fly upward while also moving forward
-		push ebx
-		mov ebx, [viewAngles]
-		fld[ebx + 0x4]             //<-- load yaw vectorX
-		fmul[negative_float]	  //<-- multiply vectorX by -1 cuz it's inverted
-		fmul[double_speed]		 //<-- multiply vectorX by your speed modifier
-		fstp[store_value]         //<-- temporarily store calculated values from above
-		fld[eax + 0x0]             //<-- load player's x coordinates
-		fadd[store_value]         //<-- add stored calculated values
-		fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
+	//forward_up2:
+	//	// the following is to fly upward while also moving forward
+	//	push ebx
+	//	mov ebx, [viewAngles]
+	//	fld[ebx + 0x4]             //<-- load yaw vectorX
+	//	fmul[negative_float]	  //<-- multiply vectorX by -1 cuz it's inverted
+	//	fmul[double_speed]		 //<-- multiply vectorX by your speed modifier
+	//	fstp[store_value]         //<-- temporarily store calculated values from above
+	//	fld[eax + 0x0]             //<-- load player's x coordinates
+	//	fadd[store_value]         //<-- add stored calculated values
+	//	fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
 
-		mov ebx, [viewAngles]
-		fld[ebx + 0x8]             //<-- load yaw vectorY
-		fmul[negative_float]	  //<-- multiply vectorY by -1 cuz it's inverted
-		fmul[double_speed]		  //<-- multiply vectorY by your speed modifier
-		fstp[store_value]         //<-- temporarily store calculated values from above
-		fld[eax + 0x4]             //<-- load player's y coordinates
-		fadd[store_value]         //<-- add stored calculated values
-		fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
-		pop ebx
+	//	mov ebx, [viewAngles]
+	//	fld[ebx + 0x8]             //<-- load yaw vectorY
+	//	fmul[negative_float]	  //<-- multiply vectorY by -1 cuz it's inverted
+	//	fmul[double_speed]		  //<-- multiply vectorY by your speed modifier
+	//	fstp[store_value]         //<-- temporarily store calculated values from above
+	//	fld[eax + 0x4]             //<-- load player's y coordinates
+	//	fadd[store_value]         //<-- add stored calculated values
+	//	fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
+	//	pop ebx
 
-		// the following is to fly upward while also moving forward
-		fld dword ptr[eax + 0x8]		   //<-- load player z coordinate
-		fadd[double_speed]					 //<-- add speed modifier to bring player up
-		fstp dword ptr[eax + 0x8]
-		pop edi
-		pop esi
-		jmp[JumpBack7_2]
+	//	// the following is to fly upward while also moving forward
+	//	fld dword ptr[eax + 0x8]		   //<-- load player z coordinate
+	//	fadd[double_speed]					 //<-- add speed modifier to bring player up
+	//	fstp dword ptr[eax + 0x8]
+	//	pop edi
+	//	pop esi
+	//	jmp[JumpBack7_2]
 
-	forward_down2:
-		// the following is to fly downward while also moving forward
-		push ebx
-		mov ebx, [viewAngles]
-		fld[ebx + 0x4]             //<-- load yaw vectorX
-		fmul[negative_float]	  //<-- multiply vectorX by -1 cuz it's inverted
-		fmul[double_speed]		 //<-- multiply vectorX by your speed modifier
-		fstp[store_value]         //<-- temporarily store calculated values from above
-		fld[eax + 0x0]             //<-- load player's x coordinates
-		fadd[store_value]         //<-- add stored calculated values
-		fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
+	//forward_down2:
+	//	// the following is to fly downward while also moving forward
+	//	push ebx
+	//	mov ebx, [viewAngles]
+	//	fld[ebx + 0x4]             //<-- load yaw vectorX
+	//	fmul[negative_float]	  //<-- multiply vectorX by -1 cuz it's inverted
+	//	fmul[double_speed]		 //<-- multiply vectorX by your speed modifier
+	//	fstp[store_value]         //<-- temporarily store calculated values from above
+	//	fld[eax + 0x0]             //<-- load player's x coordinates
+	//	fadd[store_value]         //<-- add stored calculated values
+	//	fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
 
-		mov ebx, [viewAngles]
-		fld[ebx + 0x8]             //<-- load yaw vectorY
-		fmul[negative_float]	  //<-- multiply vectorY by -1 cuz it's inverted
-		fmul[double_speed]			//<-- multiply vectorY by your speed modifier
-		fstp[store_value]         //<-- temporarily store calculated values from above
-		fld[eax + 0x4]             //<-- load player's y coordinates
-		fadd[store_value]         //<-- add stored calculated values
-		fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
-		pop ebx
+	//	mov ebx, [viewAngles]
+	//	fld[ebx + 0x8]             //<-- load yaw vectorY
+	//	fmul[negative_float]	  //<-- multiply vectorY by -1 cuz it's inverted
+	//	fmul[double_speed]			//<-- multiply vectorY by your speed modifier
+	//	fstp[store_value]         //<-- temporarily store calculated values from above
+	//	fld[eax + 0x4]             //<-- load player's y coordinates
+	//	fadd[store_value]         //<-- add stored calculated values
+	//	fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
+	//	pop ebx
 
-		// the following is to fly downward while also moving forward
-		fld dword ptr[eax + 0x8]			   //<-- load player z coordinate
-		fsub[double_speed]						//<-- subtract speed modifier to bring player down
-		fstp dword ptr[eax + 0x8]
-		pop edi
-		pop esi
-		jmp[JumpBack7_2]
+	//	// the following is to fly downward while also moving forward
+	//	fld dword ptr[eax + 0x8]			   //<-- load player z coordinate
+	//	fsub[double_speed]						//<-- subtract speed modifier to bring player down
+	//	fstp dword ptr[eax + 0x8]
+	//	pop edi
+	//	pop esi
+	//	jmp[JumpBack7_2]
 
-	upward2:
-		// the following is to fly upwards only
-		fld dword ptr[eax + 0x8]			   //<-- load player z coordinate
-		fadd[double_speed]						 //<-- add speed modifier to bring player up
-		fstp dword ptr[eax + 0x8]
-		pop edi
-		pop esi
-		jmp[JumpBack7_2]
+	//upward2:
+	//	// the following is to fly upwards only
+	//	fld dword ptr[eax + 0x8]			   //<-- load player z coordinate
+	//	fadd[double_speed]						 //<-- add speed modifier to bring player up
+	//	fstp dword ptr[eax + 0x8]
+	//	pop edi
+	//	pop esi
+	//	jmp[JumpBack7_2]
 
-	downward2:
-		// the following is to fly downwards only
-		fld dword ptr[eax + 0x8]				 //<-- load player z coordinate
-		fsub[double_speed]						 //<-- add speed modifier to bring player up
-		fstp dword ptr[eax + 0x8]
-		pop edi
-		pop esi
-		jmp[JumpBack7_2]
+	//downward2:
+	//	// the following is to fly downwards only
+	//	fld dword ptr[eax + 0x8]				 //<-- load player z coordinate
+	//	fsub[double_speed]						 //<-- add speed modifier to bring player up
+	//	fstp dword ptr[eax + 0x8]
+	//	pop edi
+	//	pop esi
+	//	jmp[JumpBack7_2]
 
 	code:
 		fstp dword ptr [eax+0x08]
@@ -3169,10 +3448,28 @@ void gui::Setup()
 	/*DWORD module_address7_1 = modulebase + 0x69B34;
 	JumpBack7_1 = module_address7_1 + 6;
 	Hook((void*)module_address7_1, (void*)TestHookCode7_1, 6);*/
-	// Coordinates hook
-	DWORD module_address7_2 = modulebase + 0x7DA5C;
-	JumpBack7_2 = module_address7_2 + 5;
-	Hook((void*)module_address7_2, (void*)TestHookCode7_2, 5);
+	// Override fly velocity after the entity calculates gravity/motion, then let
+	// the game's original collision-aware XYZ integration run.
+	DWORD module_address7_2 = modulebase + 0x7D7DF;
+	JumpBack7_2 = module_address7_2 + 7;
+	Hook((void*)module_address7_2, (void*)FlyPhysicsVelocityHook, 7);
+	DWORD finalVerticalVelocityAddress = modulebase + 0x7DA45;
+	JumpBackFlyVertical = finalVerticalVelocityAddress + 6;
+	Hook((void*)finalVerticalVelocityAddress, (void*)FinalVerticalFlyVelocityHook, 6);
+	// Neutralize gravity in the vehicle's own physics integrator. Forward/up/down
+	// movement is coordinate-based and applied after a collision-line test.
+	DWORD vehicleGravityAddress = modulebase + 0x698E2;
+	JumpBackVehicleGravity = vehicleGravityAddress + 6;
+	Hook((void*)vehicleGravityAddress, (void*)VehicleGravityHook, 6);
+
+	// Replace the vehicle camera's digital left/right selection with a
+	// proportional, persistent 360-degree orbit while vehicle cheats are active.
+	DWORD vehicleCameraDirectionAddress = modulebase + 0x10AEDE;
+	VehicleCameraDirectionOriginal = modulebase + 0x10A790;
+	VehicleCameraBaseDirection = modulebase + 0x10A400;
+	GetGameInputValue = modulebase + 0x338840;
+	JumpBackVehicleCamera = vehicleCameraDirectionAddress + 5;
+	Hook((void*)vehicleCameraDirectionAddress, (void*)VehicleCameraDirectionHook, 5);
 		
 	// No-Clip hook
 	DWORD module_address15 = modulebase + 0x2D6FB8;
@@ -3551,9 +3848,17 @@ void gui::Destroy() noexcept
 	// Player Velocity restore
 	/*DWORD module_address7_1 = modulebase + 0x69B34;
 	setmemory_back((void*)module_address7_1, (BYTE*)"\xD9\x9E\x2C\x01\x00\x00", 6);*/
-	// Coordinates restore
-	DWORD module_address7_2 = modulebase + 0x7DA5C;
-	setmemory_back((void*)module_address7_2, (BYTE*)"\xD9\x58\x08\x5F\x5E", 5);
+	// Fly physics velocity restore
+	DWORD module_address7_2 = modulebase + 0x7D7DF;
+	setmemory_back((void*)module_address7_2, (BYTE*)"\xF6\x86\xBD\x01\x00\x00\x01", 7);
+	DWORD finalVerticalVelocityAddress = modulebase + 0x7DA45;
+	setmemory_back((void*)finalVerticalVelocityAddress, (BYTE*)"\xD9\x86\x04\x17\x00\x00", 6);
+	DWORD vehicleGravityAddress = modulebase + 0x698E2;
+	setmemory_back((void*)vehicleGravityAddress, (BYTE*)"\xD9\x86\x54\x01\x00\x00", 6);
+
+	// Vehicle camera direction update restore
+	DWORD vehicleCameraDirectionAddress = modulebase + 0x10AEDE;
+	setmemory_back((void*)vehicleCameraDirectionAddress, (BYTE*)"\xE8\xAD\xF8\xFF\xFF", 5);
 
 	// No-Clip restore
 	DWORD module_address15 = modulebase + 0x2D6FB8;
@@ -4255,6 +4560,14 @@ void gui::Render() noexcept
 					HelpMarker("Controls: \nForward - Shift\nUpward - Spacebar\nDownward - Caps Lock\nSpeed up - T\nSlow down - G\n\nRecommend using this with 'Vehicle Fly' to float in air.");
 					align_text("Numpad 6", ImGui::GetContentRegionAvail().x);
 
+					if (toggle5)
+					{
+						ImGui::Text("Vehicle Speed Modifier");
+						ImGui::SameLine();
+						ImGui::SetNextItemWidth(400.0f * scale);
+						ImGui::SliderFloat("##VehicleSpeedSlider", &vehicleSpeed, 0.05f, 3.0f, "%.2f");
+					}
+
 					if (ImGui::Checkbox("Vehicle Fly", &toggle16))
 					{
 						PlayToggleSound(toggle16);
@@ -4267,8 +4580,17 @@ void gui::Render() noexcept
 						PlayToggleSound(toggle7);
 					}
 					ImGui::SameLine();
-					HelpMarker("Controls: \nForward - Shift\nUpward - Spacebar\nDownward - Caps Lock\nSpeed up - T");
+					HelpMarker("Controls: \nForward - Shift\nUpward - Spacebar\nDownward - Caps Lock\nSpeed up - T\nSlow down - G");
 					align_text("Numpad 8", ImGui::GetContentRegionAvail().x);
+
+					if (toggle7)
+					{
+						ImGui::Text("Player Speed Modifier");
+						ImGui::SameLine();
+						ImGui::SetNextItemWidth(400.0f * scale);
+						ImGui::SliderFloat("##PlayerSpeedSlider", &playerSpeed, 0.05f, 3.0f, "%.2f");
+
+					}
 
 					if (ImGui::Checkbox("Player No-Clip", &toggle15))
 					{
