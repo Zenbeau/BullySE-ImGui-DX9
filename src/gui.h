@@ -230,6 +230,9 @@ namespace gui
 
 	void SetupMenu(LPDIRECT3DDEVICE9 device) noexcept;
 	void Destroy() noexcept;
+	void UpdateCursorClip() noexcept;
+	void ReleaseCursorClip() noexcept;
+	void CenterCursorInGameWindow() noexcept;
 
 	void Render() noexcept;
 }

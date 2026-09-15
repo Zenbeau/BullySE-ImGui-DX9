@@ -74,12 +74,16 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 	if (GetAsyncKeyState(VK_INSERT) & 0x8000) {
 		if (!insertLast) {
 			gui::open = !gui::open;
+			if (gui::open)
+				gui::CenterCursorInGameWindow();
 			insertLast = true;
 		}
 	}
 	else {
 		insertLast = false;
 	}
+
+	gui::UpdateCursorClip();
 	
 	if (gui::open)
 	{

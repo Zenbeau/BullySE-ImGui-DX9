@@ -4277,9 +4277,72 @@ void gui::SetupMenu(LPDIRECT3DDEVICE9 device) noexcept
 	setup = true;
 }
 
+static bool cursorClipActive = false;
+
+void gui::ReleaseCursorClip() noexcept
+{
+	if (!cursorClipActive)
+		return;
+
+	ClipCursor(nullptr);
+	cursorClipActive = false;
+}
+
+void gui::UpdateCursorClip() noexcept
+{
+	if (!window || !IsWindow(window) || IsIconic(window) || GetForegroundWindow() != window)
+	{
+		ReleaseCursorClip();
+		return;
+	}
+
+	RECT clientRect{};
+	if (!GetClientRect(window, &clientRect))
+	{
+		ReleaseCursorClip();
+		return;
+	}
+
+	POINT topLeft{ clientRect.left, clientRect.top };
+	POINT bottomRight{ clientRect.right, clientRect.bottom };
+	if (!ClientToScreen(window, &topLeft) || !ClientToScreen(window, &bottomRight))
+	{
+		ReleaseCursorClip();
+		return;
+	}
+
+	RECT screenClientRect{ topLeft.x, topLeft.y, bottomRight.x, bottomRight.y };
+	if (screenClientRect.right <= screenClientRect.left ||
+		screenClientRect.bottom <= screenClientRect.top)
+	{
+		ReleaseCursorClip();
+		return;
+	}
+
+	cursorClipActive = ClipCursor(&screenClientRect) != FALSE;
+}
+
+void gui::CenterCursorInGameWindow() noexcept
+{
+	if (!window || !IsWindow(window) || IsIconic(window))
+		return;
+
+	RECT clientRect{};
+	if (!GetClientRect(window, &clientRect))
+		return;
+
+	POINT center{
+		clientRect.left + ((clientRect.right - clientRect.left) / 2),
+		clientRect.top + ((clientRect.bottom - clientRect.top) / 2)
+	};
+	if (ClientToScreen(window, &center))
+		SetCursorPos(center.x, center.y);
+}
+
 void gui::Destroy() noexcept
 {
 	// ******* Cheats related... Restore bytes back when uninjecting cheat ******** //
+	ReleaseCursorClip();
 	RestoreCustomFpsLimit();
 	fontManager.SaveConfiguration();
 	
@@ -5694,9 +5757,20 @@ LRESULT CALLBACK WindowProcess(
 	LPARAM longParam
 ) 
 {
+	if (message == WM_KILLFOCUS ||
+		(message == WM_ACTIVATEAPP && wideParam == FALSE) ||
+		(message == WM_SIZE && wideParam == SIZE_MINIMIZED))
+	{
+		gui::ReleaseCursorClip();
+	}
+
 	// toggle menu
 	if (GetAsyncKeyState(VK_HOME) & 1)
+	{
 		gui::open = !gui::open;
+		if (gui::open)
+			gui::CenterCursorInGameWindow();
+	}
 
 	// pass messages to imgui
 	if (gui::open && ImGui_ImplWin32_WndProcHandler(
