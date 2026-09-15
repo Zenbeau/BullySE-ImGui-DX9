@@ -1,10 +1,30 @@
 #pragma once
 #include <d3d9.h>
 #include <cstdint>
+#include <atomic>
 
 		// ----------- Globals ----------- //
 inline HINSTANCE dll_handle;
 inline int modulebase{};
+inline std::atomic_bool dllUnloading{ false };
+inline std::atomic_uint32_t activeDllCallbacks{ 0 };
+
+class DllCallbackScope final
+{
+public:
+	DllCallbackScope() noexcept
+	{
+		activeDllCallbacks.fetch_add(1, std::memory_order_acq_rel);
+	}
+
+	~DllCallbackScope() noexcept
+	{
+		activeDllCallbacks.fetch_sub(1, std::memory_order_acq_rel);
+	}
+
+	DllCallbackScope(const DllCallbackScope&) = delete;
+	DllCallbackScope& operator=(const DllCallbackScope&) = delete;
+};
 
 // boolean checks to avoid 0x8000 hotkeys from spamming
 inline bool insertLast = false;
@@ -211,6 +231,7 @@ namespace gui
 	inline HWND window = nullptr;
 	inline WNDCLASSEX windowClass = { };
 	inline WNDPROC originalWindowProcess = nullptr;
+	inline bool windowProcessInstalled = false;
 
 	// dx stuff
 	inline LPDIRECT3DDEVICE9 device = nullptr;
@@ -229,6 +250,7 @@ namespace gui
 	void Setup();
 
 	void SetupMenu(LPDIRECT3DDEVICE9 device) noexcept;
+	void RestoreWindowProcess() noexcept;
 	void Destroy() noexcept;
 	void UpdateCursorClip() noexcept;
 	void ReleaseCursorClip() noexcept;

@@ -3082,8 +3082,10 @@ _Model_Load5 Model_Load5;
 typedef DWORD(__cdecl* _Get_Ped_Act_Obj)(uintptr_t a1, int a2);
 _Get_Ped_Act_Obj Get_Ped_Act_Obj;
 
-typedef void(__thiscall* _Get_Act_Info)(uintptr_t thisptr);
-_Get_Act_Info Get_Act_Info;
+// Initializes an action-tree controller with a new root. Unlike assigning the
+// root pointer directly, this also resets the controller's internal state.
+typedef void(__thiscall* _Initialize_Act_Tree)(uintptr_t controller, uintptr_t actTreeRoot);
+_Initialize_Act_Tree Initialize_Act_Tree;
 
 //void Swap_Model(PEDS ped)  // skin only (weird bug with this when riding bicycles)
 //{
@@ -3106,17 +3108,37 @@ _Get_Act_Info Get_Act_Info;
 void Swap_Model(PEDS ped)  // full model swap
 {
 	uintptr_t playerObj = Get_Player_Object();
-	if (playerObj)
-	{
-		Full_Model_Changer(playerObj, ped, 1);
+	if (!playerObj)
+		return;
 
-		uintptr_t ped_act_info = *(uintptr_t*)(0 * 4 + (modulebase + 0x867738));
-		uintptr_t act_info = Get_Ped_Act_Obj(*(uintptr_t*)(ped_act_info + 0x6C), 0);
-		uintptr_t plyr_x2E0 = *(uintptr_t*)(playerObj + 0x2E0);
-		*(uintptr_t*)(plyr_x2E0 + 0x398) = act_info;
-		*(uintptr_t*)(plyr_x2E0 + 0x4B4) = act_info;
-		Get_Act_Info((plyr_x2E0 + 0x358));
+	Full_Model_Changer(playerObj, ped, 1);
+
+	// Keep Jimmy's action tree so swapped skins remain player-controlled. The
+	// previous implementation wrote both action pointers directly and only ran
+	// a partial refresh, leaving the controller's cached state inconsistent.
+	// That stale state was later touched during the Alt+Tab/device-reset path.
+	uintptr_t playerModelInfo = *(uintptr_t*)(modulebase + 0x867738);
+	uintptr_t playerActComponent = *(uintptr_t*)(playerObj + 0x2E0);
+	if (playerModelInfo && playerActComponent)
+	{
+		uintptr_t playerActPath = *(uintptr_t*)(playerModelInfo + 0x6C);
+		if (playerActPath)
+		{
+			uintptr_t playerActRoot = Get_Ped_Act_Obj(playerActPath, 0);
+			if (playerActRoot)
+			{
+				*(uintptr_t*)(playerActComponent + 0x4B4) = playerActRoot;
+				Initialize_Act_Tree(playerActComponent + 0x358, playerActRoot);
+			}
+		}
 	}
+
+	// Jimmy is assembled from modular clothing parts. Full_Model_Changer restores
+	// model 0 before those parts are ready to be composed, so calling the low-level
+	// compositor here is unsafe. Request the same deferred two-tick refresh that
+	// Bully uses after regaining focus (FUN_00405db0 -> DAT_00bcbc44 = 2).
+	if (ped == PEDS::PLAYER)
+		*(int*)(modulebase + 0x7CBC44) = 2;
 }
 
 
@@ -3929,7 +3951,7 @@ void gui::Setup()
 	Model_Load5 = (_Model_Load5)(modulebase + 0x3C4F0);
 	Load_All_Requested_Models = (_Load_All_Requested_Models)(modulebase + 0x133EE0);
 	Get_Ped_Act_Obj = (_Get_Ped_Act_Obj)(modulebase + 0x1F5B10);
-	Get_Act_Info = (_Get_Act_Info)(modulebase + 0x84010);
+	Initialize_Act_Tree = (_Initialize_Act_Tree)(modulebase + 0x1F3830);
 
 	Load_Projectile_Model = (_Load_Projectile_Model)(modulebase + 0xD9790);
 	//Projectile_Create = (_Projectile_Create)(modulebase + 0xD4AF0);
@@ -4252,6 +4274,7 @@ void gui::SetupMenu(LPDIRECT3DDEVICE9 device) noexcept
 	originalWindowProcess = reinterpret_cast<WNDPROC>(
 		SetWindowLongPtr(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(WindowProcess))
 		);
+	windowProcessInstalled = (originalWindowProcess != nullptr);
 
 	ImGui::CreateContext();
 	ImGuiIO& io = ImGui::GetIO(); (void)io;
@@ -4275,6 +4298,32 @@ void gui::SetupMenu(LPDIRECT3DDEVICE9 device) noexcept
 	ImGui_ImplDX9_CreateDeviceObjects();
 		
 	setup = true;
+}
+
+void gui::RestoreWindowProcess() noexcept
+{
+	if (!windowProcessInstalled || !window || !originalWindowProcess)
+		return;
+
+	SetWindowLongPtr(
+		window,
+		GWLP_WNDPROC,
+		reinterpret_cast<LONG_PTR>(originalWindowProcess)
+	);
+	windowProcessInstalled = false;
+
+	// Synchronize with the window thread after replacing the callback so a
+	// previously dispatched WindowProcess call cannot outlive this DLL.
+	DWORD_PTR messageResult = 0;
+	SendMessageTimeout(
+		window,
+		WM_NULL,
+		0,
+		0,
+		SMTO_ABORTIFHUNG | SMTO_BLOCK,
+		1000,
+		&messageResult
+	);
 }
 
 static bool cursorClipActive = false;
@@ -4483,12 +4532,10 @@ void gui::Destroy() noexcept
 	ImGui_ImplWin32_Shutdown();
 	ImGui::DestroyContext();
 
-	// restore wnd proc
-	SetWindowLongPtr(
-		window,
-		GWLP_WNDPROC,
-		reinterpret_cast<LONG_PTR>(originalWindowProcess)
-	);
+	// Normally restored before hook teardown; this is an idempotent fallback.
+	RestoreWindowProcess();
+	originalWindowProcess = nullptr;
+	setup = false;
 
 	DestroyDirectX();
 }
@@ -5538,8 +5585,8 @@ void gui::Render() noexcept
 
 						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 					}
-					ImGui::SameLine();
-					HelpMarker("Using Swap Model followed by Alt+Tabbing is known to crash the game. You can try switching back to player (Jimmy's) model before Alt+Tabbing and see if that helps avoid the issue, hopefully.");
+					//ImGui::SameLine();
+					//HelpMarker("At first, using Swap Model followed by Alt+Tabbing was known to crash the game, but I think I have fixed this issue");
 
 					if (ImGui::TreeNode("Set Ped Flags (Player)"))
 					{
@@ -5757,6 +5804,18 @@ LRESULT CALLBACK WindowProcess(
 	LPARAM longParam
 ) 
 {
+	DllCallbackScope callbackScope;
+	if (dllUnloading.load(std::memory_order_acquire))
+	{
+		return CallWindowProc(
+			gui::originalWindowProcess,
+			window,
+			message,
+			wideParam,
+			longParam
+		);
+	}
+
 	if (message == WM_KILLFOCUS ||
 		(message == WM_ACTIVATEAPP && wideParam == FALSE) ||
 		(message == WM_SIZE && wideParam == SIZE_MINIMIZED))

@@ -28,6 +28,12 @@ void hooks::Setup()
 		reinterpret_cast<void**>(&ResetOriginal)
 	)) throw std::runtime_error("Unable to hook Reset()");
 
+	if (MH_CreateHook(
+		reinterpret_cast<void*>(modulebase + 0x2CCB20),
+		&PlayerClothingRebuild,
+		reinterpret_cast<void**>(&PlayerClothingRebuildOriginal)
+	)) throw std::runtime_error("Unable to hook player clothing rebuild");
+
 	if (MH_EnableHook(MH_ALL_HOOKS))
 		throw std::runtime_error("Unable to enable hooks");
 
@@ -35,13 +41,26 @@ void hooks::Setup()
 }
 void hooks::Destroy() noexcept
 {
+	dllUnloading.store(true, std::memory_order_release);
+	gui::RestoreWindowProcess();
+
 	MH_DisableHook(MH_ALL_HOOKS);
+
+	// MinHook stops new detour entries but does not wait for callbacks that were
+	// already executing. Do not unmap their code until every callback returns.
+	while (activeDllCallbacks.load(std::memory_order_acquire) != 0)
+		Sleep(1);
+
 	MH_RemoveHook(MH_ALL_HOOKS);
 	MH_Uninitialize();
 }
 
 long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 {
+	DllCallbackScope callbackScope;
+	if (dllUnloading.load(std::memory_order_acquire))
+		return EndSceneOriginal(device, device);
+
 	IDirect3DSurface9* currentRT = nullptr;
 	IDirect3DSurface9* backBuffer = nullptr;
 
@@ -621,8 +640,44 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 }
 HRESULT __stdcall hooks::Reset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params) noexcept
 {
-	ImGui_ImplDX9_InvalidateDeviceObjects();
+	DllCallbackScope callbackScope;
+	if (dllUnloading.load(std::memory_order_acquire))
+		return ResetOriginal(device, device, params);
+
+	if (gui::setup)
+		ImGui_ImplDX9_InvalidateDeviceObjects();
+
 	const auto result = ResetOriginal(device, device, params);
-	ImGui_ImplDX9_CreateDeviceObjects();
+
+	// A lost D3D9 device can reject Reset several times while the game changes
+	// focus. Recreating ImGui resources against that lost device leaves another
+	// invalid resource state for the next frame/reset attempt.
+	if (gui::setup && SUCCEEDED(result))
+		ImGui_ImplDX9_CreateDeviceObjects();
+
 	return result;
+}
+
+void __fastcall hooks::PlayerClothingRebuild(
+	void* clothingSystem,
+	void*,
+	uintptr_t player) noexcept
+{
+	DllCallbackScope callbackScope;
+
+	// Bully's clothing compositor assumes Jimmy's modular skeleton. Passing a
+	// full NPC model (Zoe, Beatrice, etc.) makes its torso traversal interpret
+	// the 0xFF bone sentinel as a pointer and crash at Bully.exe+2D0FA7.
+	const uintptr_t mainPlayer = *(uintptr_t*)(modulebase + 0x81AEA8);
+	if (player && player == mainPlayer)
+	{
+		// Read the authoritative model ID from the game instead of relying on
+		// DLL-local state. This remains correct after the menu is uninjected and
+		// reinjected while the swapped model stays active.
+		const short modelId = *(short*)(player + 0x10E);
+		if (modelId != 0) // 0 is Jimmy's modular player model
+			return;
+	}
+
+	PlayerClothingRebuildOriginal(clothingSystem, player);
 }
