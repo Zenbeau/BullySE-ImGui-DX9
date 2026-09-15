@@ -5,9 +5,11 @@
 #include <windows.h>
 #include <cstdint>
 #include <cmath>
+#include <limits>
 
 #include <fstream>   // for std::ifstream
 #include <string>    // for std::string, std::getline
+#include <sstream>   // for parsing menu color settings
 #include <algorithm> // for std::clamp
 
 // for loading images
@@ -15,7 +17,7 @@
 //#pragma comment(lib, "D3dx9")
 
 // for playing sounds
-#include <mmsystem.h> 
+#include <mmsystem.h>
 #pragma comment(lib, "Winmm.lib")
 
 #include "../ext/imgui/imgui.h"
@@ -469,6 +471,17 @@ struct GameVector3
 };
 
 typedef int(__cdecl* _IsCollisionLineClear)(GameVector3* start, GameVector3* end, unsigned int mask);
+typedef float(__cdecl* _FindGroundZ)(float x, float y, float z, bool* foundGround, int includeObjects);
+typedef void(__thiscall* _ForceVehicleExit)(uintptr_t player);
+typedef int(__cdecl* _PlayerDismountBike)(void* scriptState);
+typedef void(__thiscall* _SetEntityPosition)(uintptr_t entity, float x, float y, float z);
+typedef void(__thiscall* _RefreshEntitySpatial)(uintptr_t entity);
+
+static bool bikeEmergencyExitPending = false;
+static bool bikeEmergencyExitDismountRequested = false;
+static uintptr_t bikeEmergencyExitVehicle = 0;
+static GameVector3 bikeEmergencyExitLandingPosition{};
+static DWORD bikeEmergencyExitStartedAt = 0;
 
 bool IsVehicleDescentClear(uintptr_t vehiclePhysics, const GameVector3& start, float downwardStep)
 {
@@ -512,11 +525,12 @@ bool GetCurrentVehicleMovementData(uintptr_t& vehiclePhysics, float*& coordinate
 	if (!player)
 		return false;
 
-	uintptr_t vehicleController = *(uintptr_t*)(player + 0x278);
-	if (!vehicleController)
+	// This matches the game's current-vehicle accessor at Bully.exe+0x46970.
+	// +0x278 belongs to the bike controller path and does not resolve cars.
+	if (*(int*)(player + 0x1310) != 0x0D)
 		return false;
 
-	vehiclePhysics = *(uintptr_t*)(vehicleController + 0x8);
+	vehiclePhysics = *(uintptr_t*)(player + 0x1554);
 	if (!vehiclePhysics)
 		return false;
 
@@ -525,8 +539,269 @@ bool GetCurrentVehicleMovementData(uintptr_t& vehiclePhysics, float*& coordinate
 	return true;
 }
 
+bool FindGroundBelow(float x, float y, float startZ, float& groundZ)
+{
+	_FindGroundZ findGroundZ = (_FindGroundZ)(modulebase + 0x636B0);
+
+	// The game's query searches roughly 100 units below its starting height.
+	// Walk downward in overlapping sections so emergency exit also works when
+	// Vehicle Fly has taken the car much higher than a normal vehicle can reach.
+	for (int section = 0; section < 20; ++section)
+	{
+		bool foundGround = false;
+		const float queryZ = startZ + 5.0f - (section * 90.0f);
+		const float result = findGroundZ(x, y, queryZ, &foundGround, 1);
+		if (foundGround)
+		{
+			groundZ = result;
+			return true;
+		}
+	}
+
+	return false;
+}
+
+bool FindVehicleLandingPosition(uintptr_t vehiclePhysics, float* vehicleCoordinates, GameVector3& landingPosition)
+{
+	if (!vehiclePhysics || !vehicleCoordinates)
+		return false;
+
+	uintptr_t transform = *(uintptr_t*)(vehiclePhysics + 0x14);
+	float rightX = 1.0f;
+	float rightY = 0.0f;
+	if (transform)
+	{
+		rightX = *(float*)(transform + 0x00);
+		rightY = *(float*)(transform + 0x04);
+		const float rightLength = std::sqrt(rightX * rightX + rightY * rightY);
+		if (rightLength > 0.001f)
+		{
+			rightX /= rightLength;
+			rightY /= rightLength;
+		}
+	}
+
+	// Prefer either side of the vehicle so the player does not materialize in
+	// the car after it is detached. Fall back to the vehicle center if needed.
+	const GameVector3 candidates[3]{
+		{ vehicleCoordinates[0] + rightX * 3.0f, vehicleCoordinates[1] + rightY * 3.0f, vehicleCoordinates[2] },
+		{ vehicleCoordinates[0] - rightX * 3.0f, vehicleCoordinates[1] - rightY * 3.0f, vehicleCoordinates[2] },
+		{ vehicleCoordinates[0], vehicleCoordinates[1], vehicleCoordinates[2] }
+	};
+
+	for (const GameVector3& candidate : candidates)
+	{
+		float groundZ = 0.0f;
+		if (FindGroundBelow(candidate.x, candidate.y, candidate.z, groundZ))
+		{
+			landingPosition = { candidate.x, candidate.y, groundZ + 0.10f };
+			return true;
+		}
+	}
+
+	return false;
+}
+
+void PlacePlayerAtEmergencyExitPosition(uintptr_t player, const GameVector3& landingPosition)
+{
+	if (!player)
+		return;
+
+	((_SetEntityPosition)(modulebase + 0x1C4E0))(
+		player, landingPosition.x, landingPosition.y, landingPosition.z);
+	*(float*)(player + 0x124) = 0.0f;
+	*(float*)(player + 0x128) = 0.0f;
+	*(float*)(player + 0x12C) = 0.0f;
+
+	// Match the spatial refresh sequence used by the game's own forced-exit
+	// action after repositioning the player on the ground.
+	((_RefreshEntitySpatial)(modulebase + 0x43AA0))(player);
+	((_RefreshEntitySpatial)(modulebase + 0x65760))(player);
+	((_RefreshEntitySpatial)(modulebase + 0x69470))(player);
+}
+
+void PlaceBikeOnGroundForEmergencyExit(uintptr_t vehiclePhysics, float* vehicleCoordinates, float groundZ)
+{
+	if (!vehiclePhysics || !vehicleCoordinates)
+		return;
+
+	// Move the bike with Jimmy still attached so the game's own dismount can
+	// run from a valid grounded state and perform its normal camera cleanup.
+	((_SetEntityPosition)(modulebase + 0x1C4E0))(
+		vehiclePhysics, vehicleCoordinates[0], vehicleCoordinates[1], groundZ + 0.75f);
+	*(float*)(vehiclePhysics + 0x124) = 0.0f;
+	*(float*)(vehiclePhysics + 0x128) = 0.0f;
+	*(float*)(vehiclePhysics + 0x12C) = 0.0f;
+	*(float*)(vehiclePhysics + 0x130) = 0.0f;
+	*(float*)(vehiclePhysics + 0x134) = 0.0f;
+	*(float*)(vehiclePhysics + 0x138) = 0.0f;
+	((_RefreshEntitySpatial)(modulebase + 0x43AA0))(vehiclePhysics);
+	((_RefreshEntitySpatial)(modulebase + 0x65760))(vehiclePhysics);
+	((_RefreshEntitySpatial)(modulebase + 0x69470))(vehiclePhysics);
+}
+
+void ResetBikeEmergencyExit()
+{
+	bikeEmergencyExitPending = false;
+	bikeEmergencyExitDismountRequested = false;
+	bikeEmergencyExitVehicle = 0;
+	bikeEmergencyExitStartedAt = 0;
+}
+
+void ForcePlayerOutOfVehicle(uintptr_t player, uintptr_t vehiclePhysics, float* vehicleCoordinates)
+{
+	if (!player || !vehiclePhysics || !vehicleCoordinates)
+		return;
+
+	GameVector3 landingPosition{};
+	if (!FindVehicleLandingPosition(vehiclePhysics, vehicleCoordinates, landingPosition))
+		return;
+
+	// Bully.exe+0x9A3F0 is the game's immediate car cleanup path. It clears
+	// car occupancy and the player's current-vehicle relationship.
+	((_ForceVehicleExit)(modulebase + 0x9A3F0))(player);
+	PlacePlayerAtEmergencyExitPosition(player, landingPosition);
+}
+
+void HandleEmergencyVehicleExit()
+{
+	if (bikeEmergencyExitPending)
+	{
+		uintptr_t player = *(uintptr_t*)(modulebase + 0x81AEA8);
+		if (!player)
+		{
+			ResetBikeEmergencyExit();
+		}
+		else if (*(uintptr_t*)(player + 0x1554) != bikeEmergencyExitVehicle ||
+			*(int*)(player + 0x1310) != 0x0D)
+		{
+			PlacePlayerAtEmergencyExitPosition(player, bikeEmergencyExitLandingPosition);
+			ResetBikeEmergencyExit();
+			vehicleCameraOrbitActive = false;
+		}
+		else
+		{
+			const DWORD elapsed = GetTickCount() - bikeEmergencyExitStartedAt;
+			if (!bikeEmergencyExitDismountRequested && elapsed >= 250)
+			{
+				((_PlayerDismountBike)(modulebase + 0x1D18C0))(nullptr);
+				bikeEmergencyExitDismountRequested = true;
+			}
+			else if (elapsed > 5000)
+			{
+				// Do not apply car-only cleanup if the native bike dismount was rejected.
+				ResetBikeEmergencyExit();
+			}
+		}
+	}
+
+	if (!forceVehicleExitRequested)
+		return;
+
+	// Consume every click once, including clicks made while the player is not
+	// currently seated in a vehicle.
+	forceVehicleExitRequested = false;
+
+	uintptr_t vehiclePhysics{};
+	float* coordinates{};
+	if (!GetCurrentVehicleMovementData(vehiclePhysics, coordinates))
+		return;
+
+	uintptr_t player = *(uintptr_t*)(modulebase + 0x81AEA8);
+	uintptr_t bikeController = player ? *(uintptr_t*)(player + 0x278) : 0;
+	if (bikeController && *(uintptr_t*)(bikeController + 0x8) == vehiclePhysics)
+	{
+		GameVector3 landingPosition{};
+		if (!FindVehicleLandingPosition(vehiclePhysics, coordinates, landingPosition))
+			return;
+
+		float vehicleGroundZ = 0.0f;
+		if (!FindGroundBelow(coordinates[0], coordinates[1], coordinates[2], vehicleGroundZ))
+			return;
+
+		// The script-native registration table maps PlayerDismountBike to
+		// Bully.exe+0x1D18C0. First ground the bike with Jimmy still attached,
+		// then let that bike-specific path release its rider and camera state.
+		bikeEmergencyExitPending = true;
+		bikeEmergencyExitDismountRequested = false;
+		bikeEmergencyExitVehicle = vehiclePhysics;
+		bikeEmergencyExitLandingPosition = landingPosition;
+		bikeEmergencyExitStartedAt = GetTickCount();
+		vehicleLandingRequested = true;
+		PlaceBikeOnGroundForEmergencyExit(vehiclePhysics, coordinates, vehicleGroundZ);
+		return;
+	}
+
+	ForcePlayerOutOfVehicle(player, vehiclePhysics, coordinates);
+}
+
+void UpdateCustomFpsLimit()
+{
+	const std::uint64_t gameFrameCounter = *(std::uint64_t*)(modulebase + 0x7CBC50);
+	const std::uint64_t counterFrequency = *(std::uint64_t*)(modulebase + 0x7CBC58);
+
+	// EndScene is intentionally allowed to run more than once per game frame.
+	// Bully's own timer counter changes only for a real game-frame update, so
+	// duplicate rendering-hook calls carrying the same timestamp are ignored.
+	if (gameFrameCounter != 0 && counterFrequency != 0 && gameFrameCounter != lastGameFrameCounter)
+	{
+		if (fpsSampleStartCounter == 0)
+		{
+			fpsSampleStartCounter = gameFrameCounter;
+			fpsSampleFrameCount = 0;
+		}
+		else if (gameFrameCounter > fpsSampleStartCounter)
+		{
+			++fpsSampleFrameCount;
+			const double elapsedSeconds =
+				(double)(gameFrameCounter - fpsSampleStartCounter) / (double)counterFrequency;
+			if (elapsedSeconds >= 0.5)
+			{
+				measuredGameFps = (float)((double)fpsSampleFrameCount / elapsedSeconds);
+				fpsSampleStartCounter = gameFrameCounter;
+				fpsSampleFrameCount = 0;
+			}
+		}
+
+		lastGameFrameCounter = gameFrameCounter;
+	}
+
+	int* runtimeFpsLimit = (int*)(modulebase + 0x7CBC48);
+
+	if (customFpsEnabled)
+	{
+		if (!originalFpsLimitCaptured)
+		{
+			originalRuntimeFpsLimit = *runtimeFpsLimit;
+			originalFpsLimitCaptured = true;
+		}
+
+		const int requestedLimit = committedFpsLimit == 0
+			? (std::numeric_limits<int>::max)()
+			: committedFpsLimit;
+		*runtimeFpsLimit = requestedLimit;
+	}
+	else if (originalFpsLimitCaptured)
+	{
+		*runtimeFpsLimit = originalRuntimeFpsLimit;
+		originalFpsLimitCaptured = false;
+	}
+}
+
+void RestoreCustomFpsLimit()
+{
+	if (!originalFpsLimitCaptured)
+		return;
+
+	*(int*)(modulebase + 0x7CBC48) = originalRuntimeFpsLimit;
+	originalFpsLimitCaptured = false;
+}
+
 void Vehicle_Speed()
 {
+	if (bikeEmergencyExitPending)
+		return;
+
 	float currentSpeed = vehicleSpeed;
 
 	if (GetAsyncKeyState('T'))  // Speed up
@@ -555,6 +830,14 @@ void Vehicle_Speed()
 
 void Vehicle_Fly()
 {
+	if (bikeEmergencyExitPending)
+	{
+		// Let the grounded bike use normal gravity and collision until its native
+		// dismount has finished.
+		vehicleLandingRequested = true;
+		return;
+	}
+
 	float currentSpeed = vehicleSpeed;
 	vehicleLandingRequested = false;
 
@@ -601,11 +884,21 @@ void Vehicle_Fly()
 		}
 	}
 
-	// Movement itself is coordinate-based. Clear accumulated gravity only while
-	// hovering or while an explicit coordinate step was accepted.
+	// +0x12C is the shared CPhysical Z velocity used by the game's integrator.
+	// The old +0x1704/+0x1710 writes are player/bike-controller-specific and are
+	// not safe fields to write on the generic car object returned by +0x1554.
 	*(float*)(vehiclePhysics + 0x12C) = 0.0f;
-	*(float*)(vehiclePhysics + 0x1704) = 0.0f;
-	*(float*)(vehiclePhysics + 0x1710) = 0.0f;
+
+	// Angular velocity lives at +0x130/+0x134/+0x138. Suppress it only when
+	// there is no ground close beneath the vehicle, preserving normal turning,
+	// suspension, slopes, and collision response while driving on the ground.
+	GameVector3 airborneProbe{ coordinates[0], coordinates[1], coordinates[2] };
+	if (IsVehicleDescentClear(vehiclePhysics, airborneProbe, -2.0f))
+	{
+		*(float*)(vehiclePhysics + 0x130) = 0.0f;
+		*(float*)(vehiclePhysics + 0x134) = 0.0f;
+		*(float*)(vehiclePhysics + 0x138) = 0.0f;
+	}
 }
 
 typedef void(__thiscall* _VehicleCameraDirection)(uintptr_t camera);
@@ -692,11 +985,6 @@ void KO_Player()
 	}
 }
 
-void MaxTickets()
-{
-	*(DWORD*)(uintptr_t)(modulebase + 0x8F00DC) = 9999;
-}
-
 void InstantLawnMow()
 {
 	DWORD lawnMow_ptr = mem::FindAddress(modulebase + 0x1CC8704, { 0x27C }); // current lawn mowing progress
@@ -710,12 +998,39 @@ void InstantLawnMow()
 
 void ForwardTime()
 {
-	uintptr_t time_ptr = modulebase + 0x7CEB4A;
-	
-	if (time_ptr)
+	if (!modulebase)
+		return;
+
+	// The game's own routine normalizes minutes into hours/days and refreshes
+	// time-dependent state. Directly adding to the minute byte loses minutes.
+	using AddGameMinutes = void(__cdecl*)(unsigned int);
+	reinterpret_cast<AddGameMinutes>(modulebase + 0x25D80)(60);
+}
+
+void ReverseTime()
+{
+	if (!modulebase)
+		return;
+
+	auto* hours = reinterpret_cast<BYTE*>(modulebase + 0x7CEB4B);
+	auto* days = reinterpret_cast<unsigned int*>(modulebase + 0x7CEB4C);
+
+	if (*hours > 23)
+		return;
+
+	if (*hours > 0)
 	{
-		*(BYTE*)time_ptr += 60;
+		--(*hours);
 	}
+	else
+	{
+		*hours = 23;
+		if (*days > 0)
+			--(*days);
+	}
+
+	using RefreshGameTime = void(__cdecl*)();
+	reinterpret_cast<RefreshGameTime>(modulebase + 0x113030)();
 }
 
 void AddMoney250()
@@ -939,10 +1254,9 @@ _declspec(naked) void VehicleGravityHook()
 		mov eax, [eax + 0x81AEA8]
 		test eax, eax
 		jz VehicleGravityMismatch
-		mov eax, [eax + 0x278]
-		test eax, eax
-		jz VehicleGravityMismatch
-		mov eax, [eax + 0x8]
+		cmp dword ptr[eax + 0x1310], 0x0D
+		jne VehicleGravityMismatch
+		mov eax, [eax + 0x1554]
 		cmp esi, eax
 		jne VehicleGravityMismatch
 
@@ -986,12 +1300,16 @@ _declspec(naked) void TestHookCode7_2()  // Fly, Super Run
 		jmp code
 
 	CheckCurrentVehicle:
+		cmp byte ptr[vehicleLandingRequested], 0x1
+		je code
 		push ebx
 		mov ebx, [modulebase]
 		mov ebx, [ebx + 0x81AEA8]
 		test ebx, ebx
 		jz VehicleMismatch
-		mov ebx, [ebx + 0x278]
+		cmp dword ptr[ebx + 0x1310], 0x0D
+		jne VehicleMismatch
+		mov ebx, [ebx + 0x1554]
 		cmp esi, ebx
 		jne VehicleMismatch
 		pop ebx
@@ -1932,6 +2250,12 @@ _Give_Item Give_Item;
 void Give_Tickets()
 {
 	Give_Item(495, 100, 1, 0);  // give 100 tickets
+}
+
+void Max_Tickets()
+{
+	//*(DWORD*)(uintptr_t)(modulebase + 0x8F00DC) = 9999;
+	Give_Item(495, 9999, 1, 0); // give 1000 tickets
 }
 
 void Give_Choc_Flowers()
@@ -3647,21 +3971,45 @@ public:
 	void LoadFont(ImGuiIO& io) noexcept;
 	void UpdateFont(ImGuiIO& io) noexcept;
 	void FontCombo() noexcept;
+	void ColorControls() noexcept;
+	void SaveConfiguration() const { SaveSettings(); }
 	float GetCurrentFontSize() const noexcept;
+	const ImVec4& GetAccentColor() const noexcept { return accent_color; }
+	const ImVec4& GetTextColor() const noexcept { return text_color; }
+	const ImVec4& GetDarkNeutralColor() const noexcept { return dark_neutral_color; }
+	const ImVec4& GetHoverNeutralColor() const noexcept { return hover_neutral_color; }
+	const ImVec4& GetWindowBackgroundColor() const noexcept { return window_background_color; }
+	float GetMenuTransparency() const noexcept { return menu_transparency; }
 
 private:
 	int selected_index{};
 	bool font_needs_update{ false };
+	ImVec4 accent_color{ 222.0f / 255.0f, 0.0f, 0.0f, 1.0f };
+	ImVec4 text_color{ 1.0f, 1.0f, 1.0f, 1.0f };
+	ImVec4 dark_neutral_color{ 60.0f / 255.0f, 60.0f / 255.0f, 60.0f / 255.0f, 1.0f };
+	ImVec4 hover_neutral_color{ 90.0f / 255.0f, 90.0f / 255.0f, 90.0f / 255.0f, 1.0f };
+	ImVec4 window_background_color{ 0.0f, 0.0f, 0.0f, 1.0f };
+	float menu_transparency{ 45.0f / 255.0f };
+
+	ImVec4 saved_accent_color{ accent_color };
+	ImVec4 saved_text_color{ text_color };
+	ImVec4 saved_dark_neutral_color{ dark_neutral_color };
+	ImVec4 saved_hover_neutral_color{ hover_neutral_color };
+	ImVec4 saved_window_background_color{ window_background_color };
+	float saved_menu_transparency{ menu_transparency };
+	bool has_saved_color_scheme{ false };
 
 	float GetFontSizeFromIndex(int index) const noexcept;
-	void SaveFontSetting(int index) const;  // save font index to .txt file
-	int LoadFontSetting() const;  // load from .txt file containing font index
+	void SaveSettings() const;
+	void LoadSettings() noexcept;
+	static bool ParseColor(const std::string& value, ImVec4& color) noexcept;
 };
 
 static FontManager fontManager;
 
 FontManager::FontManager() noexcept {
-	selected_index = LoadFontSetting();
+	selected_index = 2;
+	LoadSettings();
 }
 
 float FontManager::GetFontSizeFromIndex(int index) const noexcept {
@@ -3680,23 +4028,94 @@ float FontManager::GetCurrentFontSize() const noexcept {
 	return GetFontSizeFromIndex(selected_index);
 }
 
-void FontManager::SaveFontSetting(int index) const {
+void FontManager::SaveSettings() const {
 	std::ofstream file("imgui_config.txt");
-	file << "FontIndex=" << index << "\n";
+	if (!file)
+		return;
+
+	file << "FontIndex=" << selected_index << "\n";
+	file << "AccentColor=" << accent_color.x << ',' << accent_color.y << ',' << accent_color.z << "\n";
+	file << "TextColor=" << text_color.x << ',' << text_color.y << ',' << text_color.z << "\n";
+	file << "DarkNeutralColor=" << dark_neutral_color.x << ',' << dark_neutral_color.y << ',' << dark_neutral_color.z << "\n";
+	file << "HoverNeutralColor=" << hover_neutral_color.x << ',' << hover_neutral_color.y << ',' << hover_neutral_color.z << "\n";
+	file << "WindowBackgroundColor=" << window_background_color.x << ',' << window_background_color.y << ',' << window_background_color.z << "\n";
+	file << "MenuTransparency=" << menu_transparency << "\n";
+	file << "HasSavedColorScheme=" << (has_saved_color_scheme ? 1 : 0) << "\n";
+	file << "SavedAccentColor=" << saved_accent_color.x << ',' << saved_accent_color.y << ',' << saved_accent_color.z << "\n";
+	file << "SavedTextColor=" << saved_text_color.x << ',' << saved_text_color.y << ',' << saved_text_color.z << "\n";
+	file << "SavedDarkNeutralColor=" << saved_dark_neutral_color.x << ',' << saved_dark_neutral_color.y << ',' << saved_dark_neutral_color.z << "\n";
+	file << "SavedHoverNeutralColor=" << saved_hover_neutral_color.x << ',' << saved_hover_neutral_color.y << ',' << saved_hover_neutral_color.z << "\n";
+	file << "SavedWindowBackgroundColor=" << saved_window_background_color.x << ',' << saved_window_background_color.y << ',' << saved_window_background_color.z << "\n";
+	file << "SavedMenuTransparency=" << saved_menu_transparency << "\n";
 }
 
-int FontManager::LoadFontSetting() const {
+bool FontManager::ParseColor(const std::string& value, ImVec4& color) noexcept {
+	std::istringstream stream(value);
+	float red = 0.0f;
+	float green = 0.0f;
+	float blue = 0.0f;
+	char comma1 = 0;
+	char comma2 = 0;
+	if (!(stream >> red >> comma1 >> green >> comma2 >> blue) || comma1 != ',' || comma2 != ',')
+		return false;
+
+	color.x = std::clamp(red, 0.0f, 1.0f);
+	color.y = std::clamp(green, 0.0f, 1.0f);
+	color.z = std::clamp(blue, 0.0f, 1.0f);
+	color.w = 1.0f;
+	return true;
+}
+
+void FontManager::LoadSettings() noexcept {
 	std::ifstream file("imgui_config.txt");
 	std::string line;
-	int index = 2;
 
 	while (std::getline(file, line)) {
-		if (line.find("FontIndex=") != std::string::npos) {
-			index = std::stoi(line.substr(line.find('=') + 1));
-			return std::clamp(index, 0, 4);
+		const size_t separator = line.find('=');
+		if (separator == std::string::npos)
+			continue;
+
+		const std::string key = line.substr(0, separator);
+		const std::string value = line.substr(separator + 1);
+		if (key == "FontIndex") {
+			try {
+				selected_index = std::clamp(std::stoi(value), 0, 4);
+			}
+			catch (...) {}
+		}
+		else if (key == "AccentColor") ParseColor(value, accent_color);
+		else if (key == "TextColor") ParseColor(value, text_color);
+		else if (key == "DarkNeutralColor") ParseColor(value, dark_neutral_color);
+		else if (key == "HoverNeutralColor") ParseColor(value, hover_neutral_color);
+		else if (key == "WindowBackgroundColor") ParseColor(value, window_background_color);
+		else if (key == "MenuTransparency") {
+			try { menu_transparency = std::clamp(std::stof(value), 0.0f, 0.90f); }
+			catch (...) {}
+		}
+		else if (key == "HasSavedColorScheme") has_saved_color_scheme = value == "1";
+		else if (key == "SavedAccentColor") ParseColor(value, saved_accent_color);
+		else if (key == "SavedTextColor") ParseColor(value, saved_text_color);
+		else if (key == "SavedDarkNeutralColor") ParseColor(value, saved_dark_neutral_color);
+		else if (key == "SavedHoverNeutralColor") ParseColor(value, saved_hover_neutral_color);
+		else if (key == "SavedWindowBackgroundColor") ParseColor(value, saved_window_background_color);
+		else if (key == "SavedMenuTransparency") {
+			try { saved_menu_transparency = std::clamp(std::stof(value), 0.0f, 0.90f); }
+			catch (...) {}
 		}
 	}
-	return 2;
+
+	// Older config files did not contain a separate saved color scheme. Treat
+	// their current colors as the initial saved scheme for backward compatibility.
+	if (!has_saved_color_scheme)
+	{
+		saved_accent_color = accent_color;
+		saved_text_color = text_color;
+		saved_dark_neutral_color = dark_neutral_color;
+		saved_hover_neutral_color = hover_neutral_color;
+		saved_window_background_color = window_background_color;
+		saved_menu_transparency = menu_transparency;
+		has_saved_color_scheme = true;
+	}
 }
 
 void FontManager::LoadFont(ImGuiIO& io) noexcept {
@@ -3746,11 +4165,81 @@ void FontManager::FontCombo() noexcept {
 	ImGui::SetNextItemWidth(200.0f * scale);
 
 	if (ImGui::Combo("Select a font size", &selected_index, items, IM_ARRAYSIZE(items))) {
-		SaveFontSetting(selected_index);
+		SaveSettings();
 		font_needs_update = true;
 
 		PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 	}
+}
+
+void FontManager::ColorControls() noexcept {
+	if (!ImGui::TreeNode("Menu Colors"))
+		return;
+
+	const float scale = GetCurrentFontSize() / 35.0f;
+	const ImGuiColorEditFlags colorFlags =
+		ImGuiColorEditFlags_PickerHueWheel | ImGuiColorEditFlags_NoInputs;
+	bool saveSettings = false;
+
+	ImGui::ColorEdit3("Accent", &accent_color.x, colorFlags);
+	saveSettings |= ImGui::IsItemDeactivatedAfterEdit();
+	ImGui::ColorEdit3("Text", &text_color.x, colorFlags);
+	saveSettings |= ImGui::IsItemDeactivatedAfterEdit();
+	ImGui::ColorEdit3("Dark Controls", &dark_neutral_color.x, colorFlags);
+	saveSettings |= ImGui::IsItemDeactivatedAfterEdit();
+	ImGui::ColorEdit3("Hover Controls", &hover_neutral_color.x, colorFlags);
+	saveSettings |= ImGui::IsItemDeactivatedAfterEdit();
+	ImGui::ColorEdit3("Window Background", &window_background_color.x, colorFlags);
+	saveSettings |= ImGui::IsItemDeactivatedAfterEdit();
+	int transparencyPercent = static_cast<int>((menu_transparency * 100.0f) + 0.5f);
+	ImGui::SetNextItemWidth(400.0f * scale);
+	if (ImGui::SliderInt("Menu Transparency", &transparencyPercent, 0, 90, "%d%%"))
+		menu_transparency = transparencyPercent / 100.0f;
+	saveSettings |= ImGui::IsItemDeactivatedAfterEdit();
+
+	const float buttonSpacing = ImGui::GetStyle().ItemSpacing.x;
+	const float buttonWidth = 250.0f * scale;
+	if (ImGui::Button("Save Color Scheme", ImVec2(buttonWidth, 0.0f)))
+	{
+		saved_accent_color = accent_color;
+		saved_text_color = text_color;
+		saved_dark_neutral_color = dark_neutral_color;
+		saved_hover_neutral_color = hover_neutral_color;
+		saved_window_background_color = window_background_color;
+		saved_menu_transparency = menu_transparency;
+		has_saved_color_scheme = true;
+		saveSettings = true;
+		PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("Load Color Scheme", ImVec2(buttonWidth, 0.0f)))
+	{
+		accent_color = saved_accent_color;
+		text_color = saved_text_color;
+		dark_neutral_color = saved_dark_neutral_color;
+		hover_neutral_color = saved_hover_neutral_color;
+		window_background_color = saved_window_background_color;
+		menu_transparency = saved_menu_transparency;
+		saveSettings = true;
+		PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+	}
+
+	if (ImGui::Button("Restore Original Color Scheme", ImVec2((buttonWidth * 2.0f) + buttonSpacing, 0.0f)))
+	{
+		accent_color = { 222.0f / 255.0f, 0.0f, 0.0f, 1.0f };
+		text_color = { 1.0f, 1.0f, 1.0f, 1.0f };
+		dark_neutral_color = { 60.0f / 255.0f, 60.0f / 255.0f, 60.0f / 255.0f, 1.0f };
+		hover_neutral_color = { 90.0f / 255.0f, 90.0f / 255.0f, 90.0f / 255.0f, 1.0f };
+		window_background_color = { 0.0f, 0.0f, 0.0f, 1.0f };
+		menu_transparency = 45.0f / 255.0f;
+		saveSettings = true;
+		PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+	}
+
+	if (saveSettings)
+		SaveSettings();
+
+	ImGui::TreePop();
 }
 
 void gui::SetupMenu(LPDIRECT3DDEVICE9 device) noexcept
@@ -3791,6 +4280,8 @@ void gui::SetupMenu(LPDIRECT3DDEVICE9 device) noexcept
 void gui::Destroy() noexcept
 {
 	// ******* Cheats related... Restore bytes back when uninjecting cheat ******** //
+	RestoreCustomFpsLimit();
+	fontManager.SaveConfiguration();
 	
 	// Invulnerable (melee attacks & grapple)  //; this one doesn't have victim object (cmp) anywhere, only damager
 	/*DWORD module_address17_0 = modulebase + 0x1F9E50;
@@ -3985,6 +4476,15 @@ static void HelpMarker(const char* desc)
 	}
 }
 
+static ImVec4 ScaledMenuColor(const ImVec4& color, float brightness, float alpha)
+{
+	return ImVec4(
+		std::clamp(color.x * brightness, 0.0f, 1.0f),
+		std::clamp(color.y * brightness, 0.0f, 1.0f),
+		std::clamp(color.z * brightness, 0.0f, 1.0f),
+		alpha);
+}
+
 void PlayToggleSound(bool toggle)
 {
 	if (toggle)
@@ -4027,13 +4527,20 @@ void gui::Render() noexcept
 	if (open == true)
 	{
 		//InputHandler();
-		
-		ImGui::PushStyleColor(ImGuiCol_Text, ImColor(222, 0, 0).Value);  // push red
-		ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImColor(255, 255, 255, 180).Value);  // push transparent grey
-		ImGui::PushStyleColor(ImGuiCol_WindowBg, ImColor(0, 0, 0, 210).Value);  // push transparent black
-		ImGui::PushStyleColor(ImGuiCol_ResizeGrip, ImColor(133, 0, 0, 180).Value);  // push red
-		ImGui::PushStyleColor(ImGuiCol_ResizeGripActive, ImColor(60, 60, 60, 180).Value);  // push darker grey)
-		ImGui::PushStyleColor(ImGuiCol_ResizeGripHovered, ImColor(90, 90, 90, 180).Value);  // push lighter grey)
+
+		const ImVec4 accentColor = fontManager.GetAccentColor();
+		const ImVec4 textColor = fontManager.GetTextColor();
+		const ImVec4 darkNeutralColor = fontManager.GetDarkNeutralColor();
+		const ImVec4 hoverNeutralColor = fontManager.GetHoverNeutralColor();
+		const ImVec4 windowBackgroundColor = fontManager.GetWindowBackgroundColor();
+		const float menuTransparency = fontManager.GetMenuTransparency();
+
+		ImGui::PushStyleColor(ImGuiCol_Text, accentColor);
+		ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ScaledMenuColor(textColor, 1.0f, 180.0f / 255.0f));
+		ImGui::PushStyleColor(ImGuiCol_WindowBg, ScaledMenuColor(windowBackgroundColor, 1.0f, 1.0f - menuTransparency));
+		ImGui::PushStyleColor(ImGuiCol_ResizeGrip, ScaledMenuColor(accentColor, 0.60f, 180.0f / 255.0f));
+		ImGui::PushStyleColor(ImGuiCol_ResizeGripActive, ScaledMenuColor(darkNeutralColor, 1.0f, 180.0f / 255.0f));
+		ImGui::PushStyleColor(ImGuiCol_ResizeGripHovered, ScaledMenuColor(hoverNeutralColor, 1.0f, 180.0f / 255.0f));
 		ImGuiStyle* style = &ImGui::GetStyle();
 		style->WindowTitleAlign = ImVec2(0.5, 0.5);
 		ImGui::SetWindowSize(ImVec2(800, 950));  // sets default window size (width, height)
@@ -4041,23 +4548,23 @@ void gui::Render() noexcept
 		if (ImGui::Begin("Bully: Scholarship Edition (ImGui Trainer)", NULL, ImGuiWindowFlags_NoCollapse))
 		{
 			ImGui::PopStyleColor(6);
-			ImGui::PushStyleColor(ImGuiCol_Text, ImColor(255, 255, 255).Value);  // push white
-			ImGui::PushStyleColor(ImGuiCol_CheckMark, ImColor(222, 0, 0).Value);  // push red
-			ImGui::PushStyleColor(ImGuiCol_FrameBg, ImColor(80, 80, 80, 170).Value);  // push darker grey
-			ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImColor(40, 40, 40).Value);  // push darker grey
-			ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImColor(100, 100, 100).Value);  // push light grey
-			ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImColor(133, 0, 0, 220).Value);  // push darker red
-			ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, ImColor(133, 0, 0, 255).Value);  // push red
-			ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, ImColor(133, 0, 0).Value);  // push red
-			ImGui::PushStyleColor(ImGuiCol_Tab, ImColor(70, 70, 70, 200).Value);  // push grey
-			ImGui::PushStyleColor(ImGuiCol_TabActive, ImColor(200, 0, 0, 180).Value);  // push red
-			ImGui::PushStyleColor(ImGuiCol_TabHovered, ImColor(133, 0, 0, 130).Value);  // push dark red
-			ImGui::PushStyleColor(ImGuiCol_Button, ImColor(60, 60, 60, 200).Value);  // push dark grey
-			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImColor(200, 0, 0, 180).Value);  // push brighter red
-			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImColor(90, 90, 90).Value);  // push lighter grey
-			ImGui::PushStyleColor(ImGuiCol_Header, ImColor(46, 46, 46, 200).Value);  // push grey
-			ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImColor(200, 0, 0, 180).Value);  // push red
-			ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImColor(133, 0, 0, 130).Value);  // push dark red
+			ImGui::PushStyleColor(ImGuiCol_Text, textColor);
+			ImGui::PushStyleColor(ImGuiCol_CheckMark, accentColor);
+			ImGui::PushStyleColor(ImGuiCol_FrameBg, ScaledMenuColor(darkNeutralColor, 1.33f, 170.0f / 255.0f));
+			ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ScaledMenuColor(darkNeutralColor, 0.67f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ScaledMenuColor(hoverNeutralColor, 1.11f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_SliderGrab, ScaledMenuColor(accentColor, 0.60f, 220.0f / 255.0f));
+			ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, ScaledMenuColor(accentColor, 0.60f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, ScaledMenuColor(accentColor, 0.60f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_Tab, ScaledMenuColor(darkNeutralColor, 1.17f, 200.0f / 255.0f));
+			ImGui::PushStyleColor(ImGuiCol_TabActive, ScaledMenuColor(accentColor, 0.90f, 180.0f / 255.0f));
+			ImGui::PushStyleColor(ImGuiCol_TabHovered, ScaledMenuColor(accentColor, 0.60f, 130.0f / 255.0f));
+			ImGui::PushStyleColor(ImGuiCol_Button, ScaledMenuColor(darkNeutralColor, 1.0f, 200.0f / 255.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ScaledMenuColor(accentColor, 0.90f, 180.0f / 255.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hoverNeutralColor);
+			ImGui::PushStyleColor(ImGuiCol_Header, ScaledMenuColor(darkNeutralColor, 0.77f, 200.0f / 255.0f));
+			ImGui::PushStyleColor(ImGuiCol_HeaderActive, ScaledMenuColor(accentColor, 0.90f, 180.0f / 255.0f));
+			ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ScaledMenuColor(accentColor, 0.60f, 130.0f / 255.0f));
 		
 			float defaultHeight = ImGui::GetFrameHeight();
 			float scale = fontManager.GetCurrentFontSize() / 35.0f;
@@ -4155,28 +4662,6 @@ void gui::Render() noexcept
 					}
 					align_text("Numpad 5", ImGui::GetContentRegionAvail().x);
 
-					if (ImGui::Checkbox("Freeze Game Clock", &toggle13))
-					{
-						PlayToggleSound(toggle13);
-					}
-					align_text("Alt + Numpad 5", ImGui::GetContentRegionAvail().x);
-
-					ImGui::Text("Fast Forward Time  ");
-					ImGui::SameLine();
-					if (ImGui::Button("    +    "))
-					{
-						ForwardTime();
-
-						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
-					}
-					align_text("F6", ImGui::GetContentRegionAvail().x);
-
-					if (ImGui::Checkbox("No HUD", &toggle14))
-					{
-						PlayToggleSound(toggle14);
-					}
-					align_text("Alt + Numpad 6", ImGui::GetContentRegionAvail().x);
-
 					if (ImGui::Button("Easy Lawn Mowing"))
 					{
 						InstantLawnMow();
@@ -4198,9 +4683,6 @@ void gui::Render() noexcept
 					ImGui::SameLine();
 					HelpMarker("Haven't tested this much, but it should allow you to save the game anywhere, even outside on the Main Map. I don't recommend saving the game during missions, but you might get away with it honestly. Depends on how the game handles it.");
 					
-					ImGui::NewLine();
-					fontManager.FontCombo();  // font size combo
-
 					ImGui::EndTabItem();
 				}
 
@@ -4277,7 +4759,7 @@ void gui::Render() noexcept
 
 						if (ImGui::Button("Max Tickets"))
 						{
-							MaxTickets();
+							Max_Tickets();
 
 							PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 						}
@@ -4573,7 +5055,14 @@ void gui::Render() noexcept
 						PlayToggleSound(toggle16);
 					}
 					ImGui::SameLine();
-					HelpMarker("Will allow your vehicle to float in air. Recommend using this with 'Vehicle Speed'.");
+					HelpMarker("Will allow your vehicle to float in air. Recommend using this with 'Vehicle Speed'");
+
+					if (ImGui::Button("Emergency Exit Vehicle"))
+					{
+						forceVehicleExitRequested = true;
+
+						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+					}
 
 					if (ImGui::Checkbox("Player Fly/Super Run", &toggle7))
 					{
@@ -4600,7 +5089,7 @@ void gui::Render() noexcept
 					HelpMarker("Controls: \nForward - Shift\nUpward - Spacebar\nDownward - Caps Lock");
 					align_text("Numpad 9", ImGui::GetContentRegionAvail().x);
 
-					if (ImGui::Button("\tSave Location"))
+					if (ImGui::Button("Save Location"))
 					{
 						SaveLocation();
 
@@ -4608,7 +5097,7 @@ void gui::Render() noexcept
 					}
 					align_text("Ctrl + F1", ImGui::GetContentRegionAvail().x);
 
-					if (ImGui::Button("\tTeleport to Saved Location"))
+					if (ImGui::Button("Teleport to Saved Location"))
 					{
 						LoadLocation();
 
@@ -4616,7 +5105,7 @@ void gui::Render() noexcept
 					}
 					align_text("Ctrl + F2", ImGui::GetContentRegionAvail().x);
 
-					if (ImGui::Button("\tUndo Teleport"))
+					if (ImGui::Button("Undo Teleport"))
 					{
 						UndoLocation();
 
@@ -5058,7 +5547,7 @@ void gui::Render() noexcept
 					ImGui::EndTabItem();
 				}
 
-				if (ImGui::BeginTabItem("Class"))
+				if (ImGui::BeginTabItem("Misc"))
 				{
 					if (ImGui::Checkbox("Classroom Cheats", &toggle12))
 					{
@@ -5109,6 +5598,72 @@ void gui::Render() noexcept
 							align_text("F5", ImGui::GetContentRegionAvail().x);
 						}
 					}
+
+					if (ImGui::Checkbox("Freeze Game Clock", &toggle13))
+					{
+						PlayToggleSound(toggle13);
+					}
+					align_text("Alt + Numpad 5", ImGui::GetContentRegionAvail().x);
+
+					const float timeRowStartX = ImGui::GetCursorPosX();
+					const float timeButtonColumn = timeRowStartX
+						+ ImGui::CalcTextSize("Fast Forward Time  ").x
+						+ ImGui::GetStyle().ItemSpacing.x;
+					ImGui::Text("Reverse Time  ");
+					ImGui::SameLine(timeButtonColumn);
+					if (ImGui::Button("    -    "))
+					{
+						ReverseTime();
+
+						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+					}
+					align_text("F6", ImGui::GetContentRegionAvail().x);
+
+					ImGui::Text("Fast Forward Time  ");
+					ImGui::SameLine(timeButtonColumn);
+					if (ImGui::Button("    +    "))
+					{
+						ForwardTime();
+
+						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+					}
+					align_text("F7", ImGui::GetContentRegionAvail().x);
+
+					if (ImGui::Checkbox("No HUD", &toggle14))
+					{
+						PlayToggleSound(toggle14);
+					}
+					align_text("Alt + Numpad 6", ImGui::GetContentRegionAvail().x);
+
+					ImGui::NewLine();
+
+					if (ImGui::Checkbox("Custom FPS Limit", &customFpsEnabled))
+					{
+						PlayToggleSound(customFpsEnabled);
+					}
+					ImGui::SameLine();
+					HelpMarker("Enter a whole-number FPS limit, then press Enter to apply it. A value of 0 unlocks the frame rate.\n\nSome missions and cutscenes can malfunction above 30 or 60 FPS, so temporarily return to 30 if one behaves incorrectly.");
+					if (customFpsEnabled)
+					{
+						ImGui::SetNextItemWidth(180.0f * scale);
+						if (ImGui::InputInt("FPS Limit", &fpsLimitInput, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue))
+						{
+							committedFpsLimit = fpsLimitInput <= 0 ? 0 : std::clamp(fpsLimitInput, 10, 1000);
+							fpsLimitInput = committedFpsLimit;
+							PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+						}
+
+						if (measuredGameFps > 0.0f)
+							ImGui::Text("Current Game FPS: %.1f", measuredGameFps);
+						else
+							ImGui::Text("Current Game FPS: measuring...");
+					}
+
+					ImGui::NewLine();
+
+					fontManager.FontCombo();  // font size combo
+					fontManager.ColorControls();
+
 					ImGui::EndTabItem();
 				}
 

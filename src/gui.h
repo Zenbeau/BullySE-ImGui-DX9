@@ -1,5 +1,6 @@
 #pragma once
 #include <d3d9.h>
+#include <cstdint>
 
 		// ----------- Globals ----------- //
 inline HINSTANCE dll_handle;
@@ -11,7 +12,7 @@ inline bool num0Last = false, num1Last = false, num2Last = false, num3Last = fal
 inline bool num5Last = false, num6Last = false, num7Last = false, num8Last = false, num9Last = false;
 inline bool altNum0Last = false, altNum1Last = false, altNum2Last = false, altNum3Last = false, altNum4Last = false;
 inline bool altNum5Last = false, altNum6Last = false, altNum7Last = false, altNum8Last = false, altNum9Last = false;
-inline bool f1Last = false, f2Last = false, f3Last = false, f4Last = false, f5Last = false, f6Last = false;
+inline bool f1Last = false, f2Last = false, f3Last = false, f4Last = false, f5Last = false, f6Last = false, f7Last = false;
 inline bool ctrlF1Last = false, ctrlF2Last = false, ctrlF3Last = false;
 inline bool tMinusLast = false, tPlusLast = false;
 inline bool lAltMinusLast = false, lAltPlusLast = false;
@@ -64,6 +65,7 @@ inline bool MarkAsNeeded = false;  // vehicle despawn flag
 inline bool toggle5 = false;  // Vehicle Speed
 inline bool toggle16 = false;  // Vehicle Fly
 inline bool vehicleLandingRequested = false;
+inline bool forceVehicleExitRequested = false;
 inline int JumpBackVehicleGravity{};
 inline int JumpBackVehicleCamera{};
 inline uintptr_t VehicleCameraDirectionOriginal{};
@@ -72,6 +74,18 @@ inline uintptr_t GetGameInputValue{};
 	inline float vehicleCameraYaw{};
 	inline bool vehicleCameraOrbitActive{};
 	inline float vehicleSpeed{ 0.3f };
+
+// Custom FPS limiter. fpsLimitInput is intentionally separate from the
+// committed value so editing the input cannot affect the game before Enter.
+inline bool customFpsEnabled = false;
+inline int fpsLimitInput = 60;
+inline int committedFpsLimit = 60;
+inline int originalRuntimeFpsLimit = 0;
+inline bool originalFpsLimitCaptured = false;
+inline std::uint64_t lastGameFrameCounter = 0;
+inline std::uint64_t fpsSampleStartCounter = 0;
+inline int fpsSampleFrameCount = 0;
+inline float measuredGameFps = 0.0f;
 
 // Fly, Super Run
 	inline int JumpBack7_0{}; // View Angles
@@ -163,10 +177,13 @@ void UndoLocation();
 void Player_Speed();
 void Vehicle_Speed();
 void Vehicle_Fly();
+void HandleEmergencyVehicleExit();
+void UpdateCustomFpsLimit();
+void RestoreCustomFpsLimit();
 void Refill_Health();
 void AddMoney250();
 void Give_Tickets();
-void MaxTickets();
+void Max_Tickets();
 void InstantLawnMow();
 void Pickup_Collectible();
 void Teleport_Transistor(bool next);
@@ -176,6 +193,7 @@ void Teleport_Gnome(bool next);
 void Teleport_Pump_Tomb(bool next);
 void teleport_Inside(int selectedItem3);
 void ForwardTime();
+void ReverseTime();
 
 HWND Get_Game_HWND();
 void PlayToggleSound(bool toggle);

@@ -222,7 +222,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 
 		if (!(GetAsyncKeyState(VK_CONTROL) & 0x8000))
 		{
-			// F1-F6 keys
+			// F1-F7 keys
 			if (GetAsyncKeyState(VK_F1) & 0x8000) {
 				if (!f1Last) {
 					toggle12_0 = !toggle12_0;  // Freeze English Class Timer
@@ -280,13 +280,24 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 
 			if (GetAsyncKeyState(VK_F6) & 0x8000) {
 				if (!f6Last) {
-					ForwardTime();
+					ReverseTime();
 					PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 					f6Last = true;
 				}
 			}
 			else {
 				f6Last = false;
+			}
+
+			if (GetAsyncKeyState(VK_F7) & 0x8000) {
+				if (!f7Last) {
+					ForwardTime();
+					PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
+					f7Last = true;
+				}
+			}
+			else {
+				f7Last = false;
 			}
 		}  // End CTRL key not held
 	}  // End ALT key not held
@@ -591,6 +602,9 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 		}
 	}
 	
+	HandleEmergencyVehicleExit();
+	UpdateCustomFpsLimit();
+
 	if (toggle5) {
 		Vehicle_Speed();  // gives vehicle speed
 	}
