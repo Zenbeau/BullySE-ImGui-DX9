@@ -4363,7 +4363,7 @@ void gui::Render() noexcept
 		const float menuTransparency = fontManager.GetMenuTransparency();
 
 		ImGui::PushStyleColor(ImGuiCol_Text, accentColor);
-		ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ScaledMenuColor(textColor, 1.0f, 180.0f / 255.0f));
+		ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ScaledMenuColor(darkNeutralColor, 1.0f, 180.0f / 255.0f));
 		ImGui::PushStyleColor(ImGuiCol_WindowBg, ScaledMenuColor(windowBackgroundColor, 1.0f, 1.0f - menuTransparency));
 		ImGui::PushStyleColor(ImGuiCol_ResizeGrip, ScaledMenuColor(accentColor, 0.60f, 180.0f / 255.0f));
 		ImGui::PushStyleColor(ImGuiCol_ResizeGripActive, ScaledMenuColor(darkNeutralColor, 1.0f, 180.0f / 255.0f));
@@ -4376,6 +4376,7 @@ void gui::Render() noexcept
 		{
 			ImGui::PopStyleColor(6);
 			ImGui::PushStyleColor(ImGuiCol_Text, textColor);
+			ImGui::PushStyleColor(ImGuiCol_PopupBg, ScaledMenuColor(windowBackgroundColor, 1.0f, 1.0f - menuTransparency));
 			ImGui::PushStyleColor(ImGuiCol_CheckMark, accentColor);
 			ImGui::PushStyleColor(ImGuiCol_FrameBg, ScaledMenuColor(darkNeutralColor, 1.33f, 170.0f / 255.0f));
 			ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ScaledMenuColor(darkNeutralColor, 0.67f, 1.0f));
@@ -5504,7 +5505,7 @@ void gui::Render() noexcept
 				ImGui::EndTabBar();
 			}
 			
-			ImGui::PopStyleColor(17);
+			ImGui::PopStyleColor(18);
 			ImGui::End();
 		}
 	}
