@@ -187,6 +187,7 @@
     <ClInclude Include="ext\minhook\trampoline.h" />
     <ClInclude Include="resource.h" />
     <ClInclude Include="ext\assets\font.h" />
+    <ClInclude Include="src\appearance.h" />
     <ClInclude Include="src\gui.h" />
     <ClInclude Include="src\hooks.h" />
     <ClInclude Include="ext\assets\stb_image.h" />
