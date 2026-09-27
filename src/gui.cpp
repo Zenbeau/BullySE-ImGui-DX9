@@ -24,6 +24,7 @@
 #include "../ext/imgui/imgui_impl_win32.h"
 #include "../ext/imgui/imgui_impl_dx9.h"
 #include "gui.h"
+#include "hooks.h"
 #include "../ext/assets/font.h"
 #include "appearance.h"
 
@@ -1131,7 +1132,7 @@ void Player_Speed()
 	}
 	else if (GetAsyncKeyState('G') & 0x8000)  // Slow down
 	{
-		currentSpeed = playerSpeed * 0.2f;
+		currentSpeed = playerSpeed / 2.0f;
 	}
 
 	currentPlayerVerticalVelocity = 0.0f;
@@ -3106,13 +3107,31 @@ _Initialize_Act_Tree Initialize_Act_Tree;
 //	}
 //}
 
-void Swap_Model(PEDS ped)  // full model swap
+void Swap_Model(PEDS ped, bool keepJimmyTraits)
 {
 	uintptr_t playerObj = Get_Player_Object();
 	if (!playerObj)
 		return;
+	hooks::jimmySpeechAppearanceModel.store(0, std::memory_order_release);
+	hooks::useSwappedModelSpeech.store(false, std::memory_order_release);
 
-	Full_Model_Changer(playerObj, ped, 1);
+	if (keepJimmyTraits && ped != PEDS::PLAYER)
+	{
+		// Reset any traits inherited from an earlier full swap, including the
+		// player's action and speech state, before changing only the appearance.
+		Full_Model_Changer(playerObj, PEDS::PLAYER, 1);
+		uintptr_t streamingInfo = Get_Model_Streaming_Info(ped);
+		if (streamingInfo && *(char*)(streamingInfo + 0x4) != 1)
+		{
+			Request_Model(ped, 0x14);
+			Load_All_Requested_Models(false);
+		}
+		Model_Changer(playerObj, ped, 1);
+	}
+	else
+	{
+		Full_Model_Changer(playerObj, ped, 1);
+	}
 
 	// Keep Jimmy's action tree so swapped skins remain player-controlled. The
 	// previous implementation wrote both action pointers directly and only ran
@@ -3140,6 +3159,13 @@ void Swap_Model(PEDS ped)  // full model swap
 	// Bully uses after regaining focus (FUN_00405db0 -> DAT_00bcbc44 = 2).
 	if (ped == PEDS::PLAYER)
 		*(int*)(modulebase + 0x7CBC44) = 2;
+
+	if (keepJimmyTraits && ped != PEDS::PLAYER)
+	{
+		hooks::jimmySpeechAppearanceModel.store(
+			*reinterpret_cast<uint16_t*>(playerObj + 0x10E), std::memory_order_release);
+		hooks::useSwappedModelSpeech.store(true, std::memory_order_release);
+	}
 }
 
 
@@ -3722,6 +3748,8 @@ void gui::Setup()
 	// *********** Cheats related... Hooks ************ //
 	GetModuleHandle(NULL);
 	modulebase = (int)GetModuleHandle(NULL);
+	customFpsEnabled = fontManager.IsFpsLimitEnabled();
+	fpsLimitInput = committedFpsLimit = fontManager.GetFpsLimit();
 
 	// Invulnerable hook (melee attacks & grapple)  //; this one doesn't have victim object (cmp) anywhere, only damager
 	//DWORD module_address17_0 = modulebase + 0x1F9E50;
@@ -5297,12 +5325,16 @@ void gui::Render() noexcept
 					}
 					ImGui::PopID();
 
+					static bool keepJimmyTraitsOnSwap = false;
 					if (ImGui::Button("Swap Model"))
 					{
-						Swap_Model((PEDS)PedEnumMap[selectedItem5 + 0]);
+						Swap_Model((PEDS)PedEnumMap[selectedItem5 + 0], keepJimmyTraitsOnSwap);
 
 						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 					}
+					if (ImGui::Checkbox("Retain controls + model voice", &keepJimmyTraitsOnSwap))
+						PlayToggleSound(keepJimmyTraitsOnSwap);
+					HelpMarker("Takes effect on the next model swap. Keeps Jimmy's movement and attacks while using the selected model's voice when available.");
 					//ImGui::SameLine();
 					//HelpMarker("At first, using Swap Model followed by Alt+Tabbing was known to crash the game, but I think I have fixed this issue");
 
@@ -5467,6 +5499,7 @@ void gui::Render() noexcept
 
 					if (ImGui::Checkbox("Custom FPS Limit", &customFpsEnabled))
 					{
+						fontManager.SetFpsLimit(customFpsEnabled, committedFpsLimit);
 						PlayToggleSound(customFpsEnabled);
 					}
 					ImGui::SameLine();
@@ -5478,6 +5511,7 @@ void gui::Render() noexcept
 						{
 							committedFpsLimit = fpsLimitInput <= 0 ? 0 : std::clamp(fpsLimitInput, 10, 1000);
 							fpsLimitInput = committedFpsLimit;
+							fontManager.SetFpsLimit(customFpsEnabled, committedFpsLimit);
 							PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 						}
 

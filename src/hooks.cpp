@@ -4,12 +4,115 @@
 #include <stdexcept>
 #include <intrin.h>
 #include <dinput.h>
+#include <cstring>
 
 #include "../ext/minhook/minhook.h"
 
 #include "../ext/imgui/imgui.h"
 #include "../ext/imgui/imgui_impl_win32.h"
 #include "../ext/imgui/imgui_impl_dx9.h"
+
+namespace
+{
+	constexpr uint32_t InvalidSpeechEvent = 0xffffffff;
+	constexpr uint32_t SpeechEventCount = 0x1ed;
+
+	bool IsSwappedPlayerSpeaker(uintptr_t speaker) noexcept
+	{
+		const uint16_t model = hooks::jimmySpeechAppearanceModel.load(std::memory_order_acquire);
+		return !dllUnloading.load(std::memory_order_acquire) && model && speaker &&
+			speaker == *(uintptr_t*)(modulebase + 0x81AEA8) &&
+			*reinterpret_cast<uint16_t*>(speaker + 0x10E) == model;
+	}
+
+	uint32_t FindSpeechEvent(const char* name) noexcept
+	{
+		if (!name)
+			return InvalidSpeechEvent;
+		const char* const* names = reinterpret_cast<const char* const*>(modulebase + 0x6E74E8);
+		for (uint32_t id = 0; id < SpeechEventCount; ++id)
+			if (names[id] && std::strcmp(names[id], name) == 0)
+				return id;
+		return InvalidSpeechEvent;
+	}
+
+	bool ModelHasSpeechEvent(uint32_t eventId, uint16_t model) noexcept
+	{
+		using HasSpeechEventFn = uint8_t(__thiscall*)(uintptr_t, uint32_t, uint32_t);
+		return reinterpret_cast<HasSpeechEventFn>(modulebase + 0x19F3E0)(
+			modulebase + 0x8F4E10, eventId, model) != 0;
+	}
+
+	class ScopedPlayerSpeechModel final
+	{
+	public:
+		explicit ScopedPlayerSpeechModel(uintptr_t speaker) noexcept
+		{
+			if (!IsSwappedPlayerSpeaker(speaker))
+				return;
+
+			short* speakerModel = reinterpret_cast<short*>(speaker + 0x10E);
+			modelId = speakerModel;
+			visibleModel = *modelId;
+			*modelId = 0;
+		}
+
+		~ScopedPlayerSpeechModel() noexcept
+		{
+			if (modelId)
+				*modelId = visibleModel;
+		}
+
+		ScopedPlayerSpeechModel(const ScopedPlayerSpeechModel&) = delete;
+		ScopedPlayerSpeechModel& operator=(const ScopedPlayerSpeechModel&) = delete;
+
+	private:
+		short* modelId = nullptr;
+		short visibleModel = 0;
+	};
+
+	template <typename Invoke>
+	uint32_t* RoutePlayerSpeech(void* manager, uintptr_t speaker,
+		uint32_t originalEvent, Invoke&& invoke) noexcept
+	{
+		if (!IsSwappedPlayerSpeaker(speaker))
+			return invoke(originalEvent);
+
+		if (hooks::useSwappedModelSpeech.load(std::memory_order_acquire) &&
+			originalEvent < SpeechEventCount)
+		{
+			const char* const* names = reinterpret_cast<const char* const*>(modulebase + 0x6E74E8);
+			const char* name = names[originalEvent];
+			const char* generalEvent = nullptr;
+			if (name && std::strncmp(name, "PLAYER_TAUNT", 12) == 0)
+				generalEvent = "TAUNT";
+			else if (name && std::strncmp(name, "PLAYER_GREET", 12) == 0)
+				generalEvent = "GREET";
+			else if (name && std::strncmp(name, "PLAYER_APOLOGY", 14) == 0)
+				generalEvent = "TAUNT_RESPONSE_PLEAD";
+
+			const uint32_t exactEvent = name && std::strncmp(name, "PLAYER_", 7) == 0
+				? FindSpeechEvent(name + 7) : InvalidSpeechEvent;
+			const uint32_t broadEvent = FindSpeechEvent(generalEvent);
+			const uint16_t model = hooks::jimmySpeechAppearanceModel.load(std::memory_order_acquire);
+			const uint32_t candidates[] = { exactEvent, broadEvent };
+			for (uint32_t candidate : candidates)
+			{
+				if (candidate == InvalidSpeechEvent || !ModelHasSpeechEvent(candidate, model))
+					continue;
+
+				int* speechResult = reinterpret_cast<int*>(reinterpret_cast<uintptr_t>(manager) + 0xA88);
+				*speechResult = -2;
+				uint32_t* result = invoke(candidate);
+				if (*speechResult == 0)
+					return result;
+			}
+		}
+
+		ScopedPlayerSpeechModel speechModel(speaker);
+		return invoke(originalEvent);
+	}
+}
 
 void hooks::Setup()
 {
@@ -33,6 +136,24 @@ void hooks::Setup()
 		&PlayerClothingRebuild,
 		reinterpret_cast<void**>(&PlayerClothingRebuildOriginal)
 	)) throw std::runtime_error("Unable to hook player clothing rebuild");
+
+	if (MH_CreateHook(
+		reinterpret_cast<void*>(modulebase + 0x1A4AD0),
+		&BuildSpeechEvent,
+		reinterpret_cast<void**>(&BuildSpeechEventOriginal)
+	)) throw std::runtime_error("Unable to hook speech event builder");
+
+	if (MH_CreateHook(
+		reinterpret_cast<void*>(modulebase + 0x1A4920),
+		&BuildAmbientSpeechEvent,
+		reinterpret_cast<void**>(&BuildAmbientSpeechEventOriginal)
+	)) throw std::runtime_error("Unable to hook ambient speech event builder");
+
+	if (MH_CreateHook(
+		reinterpret_cast<void*>(modulebase + 0x1A4E70),
+		&BuildSpatialSpeechEvent,
+		reinterpret_cast<void**>(&BuildSpatialSpeechEventOriginal)
+	)) throw std::runtime_error("Unable to hook spatial speech event builder");
 
 	if (MH_EnableHook(MH_ALL_HOOKS))
 		throw std::runtime_error("Unable to enable hooks");
@@ -680,4 +801,44 @@ void __fastcall hooks::PlayerClothingRebuild(
 	}
 
 	PlayerClothingRebuildOriginal(clothingSystem, player);
+}
+
+uint32_t* __fastcall hooks::BuildSpeechEvent(
+	void* manager, void*, uint32_t* eventData, uint32_t eventId,
+	uint32_t commentId, uintptr_t speaker, uintptr_t callback,
+	uint32_t flags1, uint32_t flags2, uint32_t flags3,
+	uint32_t flags4, uint32_t flags5) noexcept
+{
+	DllCallbackScope callbackScope;
+	return RoutePlayerSpeech(manager, speaker, eventId, [&](uint32_t speechEvent) noexcept {
+		return BuildSpeechEventOriginal(manager, eventData, speechEvent,
+			commentId, speaker, callback, flags1, flags2, flags3, flags4, flags5);
+	});
+}
+
+uint32_t* __fastcall hooks::BuildAmbientSpeechEvent(
+	void* manager, void*, uint32_t* eventData, uintptr_t speaker,
+	uintptr_t target, uint32_t eventContext, uint32_t eventId,
+	uint32_t flags1, uint32_t flags2, uint32_t flags3,
+	uint32_t flags4, uint32_t flags5, uint32_t* position) noexcept
+{
+	DllCallbackScope callbackScope;
+	return RoutePlayerSpeech(manager, speaker, eventId, [&](uint32_t speechEvent) noexcept {
+		return BuildAmbientSpeechEventOriginal(manager, eventData, speaker, target,
+			eventContext, speechEvent, flags1, flags2, flags3, flags4, flags5, position);
+	});
+}
+
+uint32_t* __fastcall hooks::BuildSpatialSpeechEvent(
+	void* manager, void*, uint32_t* eventData, uintptr_t speaker,
+	uint32_t eventId, int32_t commentId, uint32_t flags1, uint32_t flags2,
+	uint32_t flags3, uint32_t flags4, uint32_t flags5,
+	uint32_t flags6, uint32_t* position) noexcept
+{
+	DllCallbackScope callbackScope;
+	return RoutePlayerSpeech(manager, speaker, eventId, [&](uint32_t speechEvent) noexcept {
+		return BuildSpatialSpeechEventOriginal(manager, eventData, speaker,
+			speechEvent, commentId, flags1, flags2, flags3, flags4, flags5, flags6,
+			position);
+	});
 }

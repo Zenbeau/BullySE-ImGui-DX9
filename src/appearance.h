@@ -8,6 +8,13 @@ public:
 	void FontCombo() noexcept;
 	void ColorControls() noexcept;
 	void SaveConfiguration() const { SaveSettings(); }
+	bool IsFpsLimitEnabled() const noexcept { return fpsLimitEnabled; }
+	int GetFpsLimit() const noexcept { return fpsLimit; }
+	void SetFpsLimit(bool enabled, int limit) {
+		fpsLimitEnabled = enabled;
+		fpsLimit = limit <= 0 ? 0 : std::clamp(limit, 10, 1000);
+		SaveSettings();
+	}
 	float GetCurrentFontSize() const noexcept;
 	const ImVec4& GetAccentColor() const noexcept { return accent_color; }
 	const ImVec4& GetTextColor() const noexcept { return text_color; }
@@ -19,6 +26,8 @@ public:
 private:
 	int selected_index{};
 	bool font_needs_update{ false };
+	bool fpsLimitEnabled{ false };
+	int fpsLimit{ 60 };
 	ImVec4 accent_color{ 222.0f / 255.0f, 0.0f, 0.0f, 1.0f };
 	ImVec4 text_color{ 1.0f, 1.0f, 1.0f, 1.0f };
 	ImVec4 dark_neutral_color{ 60.0f / 255.0f, 60.0f / 255.0f, 60.0f / 255.0f, 1.0f };
@@ -69,6 +78,8 @@ void FontManager::SaveSettings() const {
 		return;
 
 	file << "FontIndex=" << selected_index << "\n";
+	file << "FpsLimitEnabled=" << (fpsLimitEnabled ? 1 : 0) << "\n";
+	file << "FpsLimit=" << fpsLimit << "\n";
 	file << "AccentColor=" << accent_color.x << ',' << accent_color.y << ',' << accent_color.z << "\n";
 	file << "TextColor=" << text_color.x << ',' << text_color.y << ',' << text_color.z << "\n";
 	file << "DarkNeutralColor=" << dark_neutral_color.x << ',' << dark_neutral_color.y << ',' << dark_neutral_color.z << "\n";
@@ -115,6 +126,14 @@ void FontManager::LoadSettings() noexcept {
 		if (key == "FontIndex") {
 			try {
 				selected_index = std::clamp(std::stoi(value), 0, 4);
+			}
+			catch (...) {}
+		}
+		else if (key == "FpsLimitEnabled") fpsLimitEnabled = value == "1";
+		else if (key == "FpsLimit") {
+			try {
+				const int parsed = std::stoi(value);
+				fpsLimit = parsed <= 0 ? 0 : std::clamp(parsed, 10, 1000);
 			}
 			catch (...) {}
 		}
