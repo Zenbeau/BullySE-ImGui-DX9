@@ -1332,306 +1332,6 @@ _declspec(naked) void TestHookCode7_2()  // Fly, Super Run
 		pop esi
 		jmp[JumpBack7_2]
 	
-			//Fly:
-			//	// fstp dword ptr[eax + 0x08] // Nop to make player Float in Air
-			//	pop edi
-			//	pop esi
-			//	jmp[JumpBack7_2]
-	//	cmp[eax + 0x1C], 0xC2AA20
-	//	jne code
-	//	pushad
-	//	push 0xA0  // VK_LSHIFT - Left Shift key (Forward hotkey)
-	//	call GetAsyncKeyState
-	//	shr ax, 0xF
-	//	cmp al, 1
-	//	popad
-	//	je forward
-
-	//	pushad
-	//	push 0x20  // VK_SPACE - Spacebar key (Upward hotkey)
-	//	call GetAsyncKeyState
-	//	shr ax, 0xF
-	//	cmp al, 1
-	//	popad
-	//	je upward
-
-	//	pushad
-	//	push 0x14  // VK_CAPITAL - Caps Lock key (Downward hotkey)
-	//	call GetAsyncKeyState
-	//	shr ax, 0xF
-	//	cmp al, 1
-	//	popad
-	//	je downward
-	//		
-	//	//  fstp dword ptr [eax+0x08]  // original code | nopping Z coordinate to make player float
-	//	pop edi
-	//	pop esi
-	//	jmp[JumpBack7_2]
-
-	//forward:
-	//	pushad
-	//	push 0x20  // VK_SPACE - Spacebar key
-	//	call GetAsyncKeyState
-	//	shr ax, 0xF
-	//	cmp al, 1
-	//	popad
-	//	je forward_up
-
-	//	pushad
-	//	push 0x14  // VK_CAPITAL - Caps Lock key
-	//	call GetAsyncKeyState
-	//	shr ax, 0xF
-	//	cmp al, 1
-	//	popad
-	//	je forward_down
-
-	//	pushad
-	//	push 'T'  // Speed up
-	//	call GetAsyncKeyState
-	//	shr ax, 0xF
-	//	cmp al, 1
-	//	popad
-	//	je forward2
-
-	//	push ebx
-	//	mov ebx, [viewAngles]
-	//	fld[ebx + 0x4]             //<-- load yaw vectorX
-	//	fmul[negative_float]    //<-- multiply vectorX by -1 cuz it's inverted
-	//	fmul[speed]				//<-- multiply vectorX by your speed modifier
-	//	fstp[store_value]         //<-- temporarily store calculated values from above
-	//	fld[eax + 0x0]             //<-- load player's x coordinates
-	//	fadd[store_value]         //<-- add stored calculated values
-	//	fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
-
-	//	mov ebx, [viewAngles]
-	//	fld[ebx + 0x8]             //<-- load yaw vectorY
-	//	fmul[negative_float]	 //<-- multiply vectorY by -1 cuz it's inverted
-	//	fmul[speed]				 //<-- multiply vectorY by your speed modifier
-	//	fstp[store_value]         //<-- temporarily store calculated values from above
-	//	fld[eax + 0x4]             //<-- load player's y coordinates
-	//	fadd[store_value]         //<-- add stored calculated values
-	//	fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
-	//	pop ebx
-
-	//	//  fstp dword ptr [eax+0x08]  // nop out Z coordinate to freeze player in the air
-	//	pop edi
-	//	pop esi
-	//	jmp[JumpBack7_2]
-	//
-	//forward_up:
-	//	// the following is to fly upward while also moving forward
-	//	push ebx
-	//	mov ebx, [viewAngles]
-	//	fld[ebx + 0x4]             //<-- load yaw vectorX
-	//	fmul[negative_float]	  //<-- multiply vectorX by -1 cuz it's inverted
-	//	fmul[speed]				 //<-- multiply vectorX by your speed modifier
-	//	fstp[store_value]         //<-- temporarily store calculated values from above
-	//	fld[eax + 0x0]             //<-- load player's x coordinates
-	//	fadd[store_value]         //<-- add stored calculated values
-	//	fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
-
-	//	mov ebx, [viewAngles]
-	//	fld[ebx + 0x8]             //<-- load yaw vectorY
-	//	fmul[negative_float]	  //<-- multiply vectorY by -1 cuz it's inverted
-	//	fmul[speed]				  //<-- multiply vectorY by your speed modifier
-	//	fstp[store_value]         //<-- temporarily store calculated values from above
-	//	fld[eax + 0x4]             //<-- load player's y coordinates
-	//	fadd[store_value]         //<-- add stored calculated values
-	//	fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
-	//	pop ebx
-
-	//	// the following is to fly upward while also moving forward
-	//	fld dword ptr[eax + 0x8]            //<-- load player z coordinate
-	//	fadd[speed]							 //<-- add speed modifier to bring player up
-	//	fstp dword ptr[eax + 0x8]
-	//	pop edi
-	//	pop esi
-	//	jmp[JumpBack7_2]
-
-	//forward_down:
-	//	// the following is to fly downward while also moving forward
-	//	push ebx
-	//	mov ebx, [viewAngles]
-	//	fld[ebx + 0x4]             //<-- load yaw vectorX
-	//	fmul[negative_float]	  //<-- multiply vectorX by -1 cuz it's inverted
-	//	fmul[speed]				 //<-- multiply vectorX by your speed modifier
-	//	fstp[store_value]         //<-- temporarily store calculated values from above
-	//	fld[eax + 0x0]             //<-- load player's x coordinates
-	//	fadd[store_value]         //<-- add stored calculated values
-	//	fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
-
-	//	mov ebx, [viewAngles]
-	//	fld[ebx + 0x8]             //<-- load yaw vectorY
-	//	fmul[negative_float]	  //<-- multiply vectorY by -1 cuz it's inverted
-	//	fmul[speed]					//<-- multiply vectorY by your speed modifier
-	//	fstp[store_value]         //<-- temporarily store calculated values from above
-	//	fld[eax + 0x4]             //<-- load player's y coordinates
-	//	fadd[store_value]         //<-- add stored calculated values
-	//	fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
-	//	pop ebx
-
-	//	// the following is to fly downward while also moving forward
-	//	fld dword ptr[eax + 0x8]            //<-- load player z coordinate
-	//	fsub[speed]							//<-- subtract speed modifier to bring player down
-	//	fstp dword ptr[eax + 0x8]
-	//	pop edi
-	//	pop esi
-	//	jmp[JumpBack7_2]
-
-	//upward:
-	//	pushad
-	//	push 'T'  // Speed up
-	//	call GetAsyncKeyState
-	//	shr ax, 0xF
-	//	cmp al, 1
-	//	popad
-	//	je upward2
-	//	
-	//	// the following is to fly upwards only
-	//	fld dword ptr[eax + 0x8]             //<-- load player z coordinate
-	//	fadd[speed]							 //<-- add speed modifier to bring player up
-	//	fstp dword ptr[eax + 0x8]
-	//	pop edi
-	//	pop esi
-	//	jmp[JumpBack7_2]
-
-	//downward:
-	//	pushad
-	//	push 'T'  // Speed up
-	//	call GetAsyncKeyState
-	//	shr ax, 0xF
-	//	cmp al, 1
-	//	popad
-	//	je downward2
-	//	
-	//	// the following is to fly downwards only
-	//	fld dword ptr[eax + 0x8]			 //<-- load player z coordinate
-	//	fsub[speed]							 //<-- add speed modifier to bring player up
-	//	fstp dword ptr[eax + 0x8]
-	//	pop edi
-	//	pop esi
-	//	jmp[JumpBack7_2]
-	//				
-	//forward2:
-	//	pushad
-	//	push 0x20  // VK_SPACE - Spacebar key
-	//	call GetAsyncKeyState
-	//	shr ax, 0xF
-	//	cmp al, 1
-	//	popad
-	//	je forward_up2
-
-	//	pushad
-	//	push 0x14  // VK_CAPITAL - Caps Lock key
-	//	call GetAsyncKeyState
-	//	shr ax, 0xF
-	//	cmp al, 1
-	//	popad
-	//	je forward_down2
-
-	//	push ebx
-	//	mov ebx, [viewAngles]
-	//	fld[ebx + 0x4]             //<-- load yaw vectorX
-	//	fmul[negative_float]    //<-- multiply vectorX by -1 cuz it's inverted
-	//	fmul[double_speed]			//<-- multiply vectorX by your speed modifier
-	//	fstp[store_value]         //<-- temporarily store calculated values from above
-	//	fld[eax + 0x0]             //<-- load player's x coordinates
-	//	fadd[store_value]         //<-- add stored calculated values
-	//	fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
-
-	//	mov ebx, [viewAngles]
-	//	fld[ebx + 0x8]             //<-- load yaw vectorY
-	//	fmul[negative_float]	 //<-- multiply vectorY by -1 cuz it's inverted
-	//	fmul[double_speed]			 //<-- multiply vectorY by your speed modifier
-	//	fstp[store_value]         //<-- temporarily store calculated values from above
-	//	fld[eax + 0x4]             //<-- load player's y coordinates
-	//	fadd[store_value]         //<-- add stored calculated values
-	//	fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
-	//	pop ebx
-
-	//	//  fstp dword ptr [eax+0x08]  // nop out Z coordinate to freeze player in the air
-	//	pop edi
-	//	pop esi
-	//	jmp[JumpBack7_2]
-
-	//forward_up2:
-	//	// the following is to fly upward while also moving forward
-	//	push ebx
-	//	mov ebx, [viewAngles]
-	//	fld[ebx + 0x4]             //<-- load yaw vectorX
-	//	fmul[negative_float]	  //<-- multiply vectorX by -1 cuz it's inverted
-	//	fmul[double_speed]		 //<-- multiply vectorX by your speed modifier
-	//	fstp[store_value]         //<-- temporarily store calculated values from above
-	//	fld[eax + 0x0]             //<-- load player's x coordinates
-	//	fadd[store_value]         //<-- add stored calculated values
-	//	fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
-
-	//	mov ebx, [viewAngles]
-	//	fld[ebx + 0x8]             //<-- load yaw vectorY
-	//	fmul[negative_float]	  //<-- multiply vectorY by -1 cuz it's inverted
-	//	fmul[double_speed]		  //<-- multiply vectorY by your speed modifier
-	//	fstp[store_value]         //<-- temporarily store calculated values from above
-	//	fld[eax + 0x4]             //<-- load player's y coordinates
-	//	fadd[store_value]         //<-- add stored calculated values
-	//	fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
-	//	pop ebx
-
-	//	// the following is to fly upward while also moving forward
-	//	fld dword ptr[eax + 0x8]		   //<-- load player z coordinate
-	//	fadd[double_speed]					 //<-- add speed modifier to bring player up
-	//	fstp dword ptr[eax + 0x8]
-	//	pop edi
-	//	pop esi
-	//	jmp[JumpBack7_2]
-
-	//forward_down2:
-	//	// the following is to fly downward while also moving forward
-	//	push ebx
-	//	mov ebx, [viewAngles]
-	//	fld[ebx + 0x4]             //<-- load yaw vectorX
-	//	fmul[negative_float]	  //<-- multiply vectorX by -1 cuz it's inverted
-	//	fmul[double_speed]		 //<-- multiply vectorX by your speed modifier
-	//	fstp[store_value]         //<-- temporarily store calculated values from above
-	//	fld[eax + 0x0]             //<-- load player's x coordinates
-	//	fadd[store_value]         //<-- add stored calculated values
-	//	fstp[eax + 0x0]            //<-- float store and pop to player's x coordinates
-
-	//	mov ebx, [viewAngles]
-	//	fld[ebx + 0x8]             //<-- load yaw vectorY
-	//	fmul[negative_float]	  //<-- multiply vectorY by -1 cuz it's inverted
-	//	fmul[double_speed]			//<-- multiply vectorY by your speed modifier
-	//	fstp[store_value]         //<-- temporarily store calculated values from above
-	//	fld[eax + 0x4]             //<-- load player's y coordinates
-	//	fadd[store_value]         //<-- add stored calculated values
-	//	fstp[eax + 0x4]            //<-- float store and pop to player's y coordinates
-	//	pop ebx
-
-	//	// the following is to fly downward while also moving forward
-	//	fld dword ptr[eax + 0x8]			   //<-- load player z coordinate
-	//	fsub[double_speed]						//<-- subtract speed modifier to bring player down
-	//	fstp dword ptr[eax + 0x8]
-	//	pop edi
-	//	pop esi
-	//	jmp[JumpBack7_2]
-
-	//upward2:
-	//	// the following is to fly upwards only
-	//	fld dword ptr[eax + 0x8]			   //<-- load player z coordinate
-	//	fadd[double_speed]						 //<-- add speed modifier to bring player up
-	//	fstp dword ptr[eax + 0x8]
-	//	pop edi
-	//	pop esi
-	//	jmp[JumpBack7_2]
-
-	//downward2:
-	//	// the following is to fly downwards only
-	//	fld dword ptr[eax + 0x8]				 //<-- load player z coordinate
-	//	fsub[double_speed]						 //<-- add speed modifier to bring player up
-	//	fstp dword ptr[eax + 0x8]
-	//	pop edi
-	//	pop esi
-	//	jmp[JumpBack7_2]
-
 	code:
 		fstp dword ptr [eax+0x08]
 		pop edi
@@ -1807,89 +1507,6 @@ _declspec(naked) void TestHookCode15()  // No-Clip
 		jmp[JumpBack15]
 	}
 }
-
-//_declspec(naked) void TestHookCode8()  // Teleport to Saved Location
-//{
-//	__asm
-//	{
-//	newmem:
-//		cmp byte ptr[toggle8], 0x0
-//		je code
-//		/*push ebx
-//		lea ebx,[eax+0]
-//		mov [pCoords2],ebx  // injection copy
-//		pop ebx*/
-//
-//		cmp byte ptr[toggle8_0], 0x1  // Save Location flag
-//		je save
-//		cmp byte ptr[toggle8_1], 0x1  // Teleport to Saved Location flag
-//		je load
-//		cmp byte ptr[toggle8_2], 0x1  // Undo Teleport flag
-//		je undo
-//		jmp code
-//
-//	save:
-//		mov byte ptr[toggle8_0], 0  // Save Location coordinates
-//		push ebx
-//		mov ebx,[eax+0x0]
-//		mov [xpos],ebx
-//		mov ebx,[eax+0x4]
-//		mov [ypos],ebx
-//		mov ebx,[eax+0x8]
-//		mov [zpos],ebx
-//		pop ebx
-//		jmp code
-//
-//	load:
-//		push ebx  // Save Undo Location Coordinates
-//		mov ebx, [eax + 0x0]
-//		mov[xpos2], ebx
-//		mov ebx, [eax + 0x4]
-//		mov[ypos2], ebx
-//		mov ebx, [eax + 0x8]
-//		mov[zpos2], ebx
-//		pop ebx
-//
-//		mov byte ptr [toggle8_1],0  // Teleport to Saved Location
-//		push ebx
-//		mov ebx,[xpos]
-//		mov [eax+0x0],ebx
-//		mov ebx,[ypos]
-//		mov [eax+0x4],ebx
-//		mov ebx,[zpos]
-//		mov [eax+0x8],ebx
-//
-//		fld [eax+0x8]       // teleport in sky to prevent falling through ground
-//		fadd [yincrease]
-//		fstp [eax+0x8]
-//
-//		pop ebx
-//		jmp code
-//
-//	undo:
-//		mov byte ptr[toggle8_2], 0  // Undo Teleport
-//		push ebx
-//		mov ebx, [xpos2]
-//		mov[eax + 0x0], ebx
-//		mov ebx, [ypos2]
-//		mov[eax + 0x4], ebx
-//		mov ebx, [zpos2]
-//		mov[eax + 0x8], ebx
-//
-//		fld[eax + 0x8]       // teleport in sky to prevent falling through ground
-//		fadd[yincrease]
-//		fstp[eax + 0x8]
-//
-//		pop ebx
-//		jmp code
-//
-//	code:
-//		mov eax,[eax+0x08]
-//		cmp dword ptr [esp+0x38],0x10
-//		jmp[JumpBack8]
-//	}
-//}
-
 
 _declspec(naked) void TestHookCode16()  // Pickup Coords (access)
 {
@@ -2190,38 +1807,6 @@ _declspec(naked) void TestHookCode14()  // No HUD
 		jmp[JumpBack14]
 	}
 }
-
-//_declspec(naked) void TestHookCode9()  // Free Mouse Cursor
-//{
-//	__asm
-//	{
-//	newmem:
-//		cmp byte ptr [gui::open], 0x0
-//		je code
-//		ret 4
-//		
-//	code:
-//		mov edi, edi
-//		push ebp
-//		mov ebp, esp
-//		jmp [JumpBack9]
-//	}
-//}
-
-//_declspec(naked) void TestHookCode9()  // Free Mouse Cursor (mouse disabled)
-//{
-//	__asm
-//	{
-//	newmem:
-//		cmp byte ptr[gui::open], 0x0
-//		je code
-//		mov eax, 0
-//
-//	code:
-//		cmp eax, 0x8007000C
-//		jmp [JumpBack9]
-//	}
-//}
 
 _declspec(naked) void TestHookCode9()  // Free Mouse Cursor (mouse/kb disabled)
 {
@@ -2662,6 +2247,133 @@ _Make_PED_Ambient Make_PED_Ambient;
 typedef void(__cdecl* _Set_Ped_Active)(uintptr_t entityState, int active);
 _Set_Ped_Active Set_Ped_Active;
 
+enum SpawnPedCategory
+{
+	SpawnAllPeds,
+	SpawnStudents,
+	SpawnBullies,
+	SpawnPreppies,
+	SpawnGreasers,
+	SpawnNerds,
+	SpawnJocks,
+	SpawnTownies,
+	SpawnPrefects,
+	SpawnTeachers,
+	SpawnCops,
+	SpawnShopkeepers,
+	SpawnTownsfolk,
+	SpawnMiscellaneous,
+};
+
+struct SpawnPedChoice
+{
+	int model;
+	const char* name;
+	int category;
+};
+
+struct PedPickerState
+{
+	int category = SpawnAllPeds;
+	std::vector<int> selections;
+	std::vector<ImGuiTextFilter> filters;
+
+	explicit PedPickerState(int categoryCount)
+		: selections(categoryCount, -1), filters(categoryCount) {}
+};
+
+static int DrawPedPicker(const char* pickerId, PedPickerState& state,
+	const SpawnPedChoice* choices, int choiceCount,
+	const char* const* categories, int categoryCount, const char* searchLabel, float scale)
+{
+	int& category = state.category;
+
+	ImGui::PushID(pickerId);
+	ImGui::SetNextItemWidth(450.0f * scale);
+	if (ImGui::BeginCombo("Ped Category", categories[category]))
+	{
+		if (ImGui::IsWindowAppearing())
+			ImGui::SetScrollY(0.0f);
+		for (int i = 0; i < categoryCount; ++i)
+			if (ImGui::Selectable(categories[i], category == i))
+				category = i;
+		ImGui::EndCombo();
+	}
+
+	int categoryEntryCount = 0;
+	for (int i = 0; i < choiceCount; ++i)
+		if (category == SpawnAllPeds || choices[i].category == category)
+			++categoryEntryCount;
+	ImGui::SameLine(0.0f, ImGui::CalcTextSize("    ").x);
+	ImGui::TextDisabled("Entries: %d", categoryEntryCount);
+
+	int& selected = state.selections[category];
+	if (selected < 0)
+	{
+		for (int i = 0; i < choiceCount; ++i)
+		{
+			if (category == SpawnAllPeds || choices[i].category == category)
+			{
+				selected = i;
+				break;
+			}
+		}
+	}
+
+	ImGuiTextFilter& filter = state.filters[category];
+	const float listHeight = ImGui::GetTextLineHeightWithSpacing() * 6.0f;
+	const ImGuiStyle& style = ImGui::GetStyle();
+	const float popupHeight = listHeight + ImGui::GetFrameHeightWithSpacing()
+		+ style.ItemSpacing.y * 2.0f + 1.0f + style.WindowPadding.y * 2.0f;
+	ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, popupHeight),
+		ImVec2((std::numeric_limits<float>::max)(), popupHeight));
+	ImGui::SetNextItemWidth(450.0f * scale);
+	if (ImGui::BeginCombo("Select an option", selected >= 0 ? choices[selected].name : ""))
+	{
+		const bool justOpened = ImGui::IsWindowAppearing();
+		if (justOpened)
+		{
+			ImGui::SetScrollY(0.0f);
+			ImGui::SetKeyboardFocusHere();
+		}
+		ImGui::SetNextItemWidth(350.0f * scale);
+		const bool searchChanged = ImGui::InputText(searchLabel, filter.InputBuf, IM_ARRAYSIZE(filter.InputBuf));
+		if (searchChanged)
+			filter.Build();
+		ImGui::Separator();
+
+		// Keep the search outside the scrolling list so it is always visible.
+		ImGui::PushID(category);
+		if (ImGui::BeginChild("PedList", ImVec2(0.0f, listHeight)))
+		{
+			if (justOpened || searchChanged)
+				ImGui::SetScrollY(0.0f);
+			bool anyMatches = false;
+			for (int i = 0; i < choiceCount; ++i)
+			{
+				if ((category != SpawnAllPeds && choices[i].category != category)
+					|| !filter.PassFilter(choices[i].name))
+					continue;
+				anyMatches = true;
+				ImGui::PushID(i);
+				if (ImGui::Selectable(choices[i].name, selected == i))
+				{
+					selected = i;
+					ImGui::CloseCurrentPopup();
+				}
+				ImGui::PopID();
+			}
+			if (!anyMatches)
+				ImGui::TextDisabled("No matching peds");
+		}
+		ImGui::EndChild();
+		ImGui::PopID();
+		ImGui::EndCombo();
+	}
+	ImGui::PopID();
+	return selected >= 0 ? choices[selected].model : 0;
+}
+
 enum PEDS 
 {
 	PLAYER = 0,
@@ -2923,6 +2635,281 @@ enum PEDS
 	MELODY_2,
 	PEDRO_4
 };
+
+// Factions: https://derpy54320.github.io/Bully-LUA-Reference/model/peds.html
+// Animals and Punchbag belong to Miscellaneous.
+static const char* const SpawnPedCategories[] = {
+	"All Peds", "Students", "Bullies", "Preppies", "Greasers", "Nerds", "Jocks", "Townies", "Prefects", "Teachers", "Cops", "Shopkeepers", "Townsfolk", "Miscellaneous"
+};
+
+static const SpawnPedChoice SpawnPedChoices[] = {
+	{ PEDS::ZOE, "Zoe", SpawnStudents },
+	{ PEDS::ANGIE, "Angie", SpawnStudents },
+	{ PEDS::SHELDON, "Sheldon", SpawnStudents },
+	{ PEDS::CHRISTY, "Christy", SpawnStudents },
+	{ PEDS::GLORIA, "Gloria", SpawnStudents },
+	{ PEDS::PEDRO, "Pedro", SpawnStudents },
+	{ PEDS::CONSTANTINOS, "Constantinos", SpawnStudents },
+	{ PEDS::RAY, "Ray", SpawnStudents },
+	{ PEDS::IVAN, "Ivan", SpawnStudents },
+	{ PEDS::TREVOR, "Trevor", SpawnStudents },
+	{ PEDS::EUNICE, "Eunice", SpawnStudents },
+	{ PEDS::CHRISTY_2, "Christy 2", SpawnStudents },
+	{ PEDS::JIMMY, "Jimmy Wrestling", SpawnStudents },
+	{ PEDS::GARY, "Gary", SpawnStudents },
+	{ PEDS::PETER, "Peter", SpawnStudents },
+	{ PEDS::MELODY, "Melody", SpawnStudents },
+	{ PEDS::KAREN, "Karen", SpawnStudents },
+	{ PEDS::GORDON, "Gordon", SpawnStudents },
+	{ PEDS::LANCE, "Lance", SpawnStudents },
+	{ PEDS::PEDRO_2, "Pedro 2", SpawnStudents },
+	{ PEDS::GARY_2, "Gary 2", SpawnStudents },
+	{ PEDS::PETER_2, "Peter 2", SpawnStudents },
+	{ PEDS::ANGIE_2, "Angie 2", SpawnStudents },
+	{ PEDS::GORDON_2, "Gordon 2", SpawnStudents },
+	{ PEDS::TREVOR_2, "Trevor 2", SpawnStudents },
+	{ PEDS::VANCE_2, "Vance 2", SpawnStudents },
+	{ PEDS::ANGIE_3, "Angie 3", SpawnStudents },
+	{ PEDS::CHRISTY_3, "Christy 3", SpawnStudents },
+	{ PEDS::LIGHTNING, "Lightning", SpawnStudents },
+	{ PEDS::ZEKE, "Zeke", SpawnStudents },
+	{ PEDS::SHELDON_2, "Sheldon 2", SpawnStudents },
+	{ PEDS::PEDRO_3, "Pedro 3", SpawnStudents },
+	{ PEDS::IVAN_3, "Ivan 3", SpawnStudents },
+	{ PEDS::TREVOR_3, "Trevor 3", SpawnStudents },
+	{ PEDS::CONSTANTINOS_2, "Constantinos 2", SpawnStudents },
+	{ PEDS::TEMP_3, "Elf F", SpawnStudents },
+	{ PEDS::TEMP_4, "Elf M", SpawnStudents },
+	{ PEDS::PETER_3, "Peter 3", SpawnStudents },
+	{ PEDS::EUNICE_2, "Eunice 2", SpawnStudents },
+	{ PEDS::MELODY_2, "Melody 2", SpawnStudents },
+	{ PEDS::PEDRO_4, "Pedro 4", SpawnStudents },
+	{ PEDS::RUSSELL, "Russell", SpawnBullies },
+	{ PEDS::TRENT, "Trent", SpawnBullies },
+	{ PEDS::DAVIS, "Davis", SpawnBullies },
+	{ PEDS::TROY, "Troy", SpawnBullies },
+	{ PEDS::BOB, "Bob", SpawnBullies },
+	{ PEDS::ETHAN, "Ethan", SpawnBullies },
+	{ PEDS::WADE, "Wade", SpawnBullies },
+	{ PEDS::TOM, "Tom", SpawnBullies },
+	{ PEDS::IVAN_2, "Ivan 2", SpawnBullies },
+	{ PEDS::RUSSELL_2, "Russell 2", SpawnBullies },
+	{ PEDS::GORD, "Gord", SpawnPreppies },
+	{ PEDS::TAD, "Tad", SpawnPreppies },
+	{ PEDS::CHAD, "Chad", SpawnPreppies },
+	{ PEDS::BIF, "Bif", SpawnPreppies },
+	{ PEDS::JUSTIN, "Justin", SpawnPreppies },
+	{ PEDS::BRYCE, "Bryce", SpawnPreppies },
+	{ PEDS::BRYCE_2, "Bryce 2", SpawnPreppies },
+	{ PEDS::DARBY, "Darby", SpawnPreppies },
+	{ PEDS::PINKY, "Pinky", SpawnPreppies },
+	{ PEDS::PARKER, "Parker", SpawnPreppies },
+	{ PEDS::PINKY_2, "Pinky 2", SpawnPreppies },
+	{ PEDS::CHAD_2, "Chad 2", SpawnPreppies },
+	{ PEDS::JUSTIN_2, "Justin 2", SpawnPreppies },
+	{ PEDS::PARKER_2, "Parker 2", SpawnPreppies },
+	{ PEDS::BIF_2, "Bif 2", SpawnPreppies },
+	{ PEDS::PARKER_3, "Parker 3", SpawnPreppies },
+	{ PEDS::PINKY_3, "Pinky 3", SpawnPreppies },
+	{ PEDS::BIF_3, "Bif 3", SpawnPreppies },
+	{ PEDS::PINKY_4, "Pinky 4", SpawnPreppies },
+	{ PEDS::TAD_2, "Tad 2", SpawnPreppies },
+	{ PEDS::BRYCE_3, "Bryce 3", SpawnPreppies },
+	{ PEDS::JUSTIN_3, "Justin 3", SpawnPreppies },
+	{ PEDS::PINKY_5, "Pinky 5", SpawnPreppies },
+	{ PEDS::PARKER_4, "Parker 4", SpawnPreppies },
+	{ PEDS::JUSTIN_4, "Justin 4", SpawnPreppies },
+	{ PEDS::TAD_3, "Tad 3", SpawnPreppies },
+	{ PEDS::GORD_2, "Gord 2", SpawnPreppies },
+	{ PEDS::DARBY_2, "Darby 2", SpawnPreppies },
+	{ PEDS::BRYCE_4, "Bryce 4", SpawnPreppies },
+	{ PEDS::BRYCE_5, "Bryce 5", SpawnPreppies },
+	{ PEDS::CHAD_3, "Chad 3", SpawnPreppies },
+	{ PEDS::CHAD_4, "Chad 4", SpawnPreppies },
+	{ PEDS::BIF_4, "Bif 4", SpawnPreppies },
+	{ PEDS::JUSTIN_5, "Justin 5", SpawnPreppies },
+	{ PEDS::JUSTIN_6, "Justin 6", SpawnPreppies },
+	{ PEDS::PARKER_5, "Parker 5", SpawnPreppies },
+	{ PEDS::PARKER_6, "Parker 6", SpawnPreppies },
+	{ PEDS::PEANUT, "Peanut", SpawnGreasers },
+	{ PEDS::HAL, "Hal", SpawnGreasers },
+	{ PEDS::JOHNNY, "Johnny", SpawnGreasers },
+	{ PEDS::LEFTY, "Lefty", SpawnGreasers },
+	{ PEDS::LOLA, "Lola", SpawnGreasers },
+	{ PEDS::LUCKY, "Lucky", SpawnGreasers },
+	{ PEDS::VANCE, "Vance", SpawnGreasers },
+	{ PEDS::RICKY, "Ricky", SpawnGreasers },
+	{ PEDS::NORTON, "Norton", SpawnGreasers },
+	{ PEDS::LOLA_2, "Lola 2", SpawnGreasers },
+	{ PEDS::LUCKY_2, "Lucky 2", SpawnGreasers },
+	{ PEDS::HAL_2, "Hal 2", SpawnGreasers },
+	{ PEDS::NORTON_2, "Norton 2", SpawnGreasers },
+	{ PEDS::PEANUT_2, "Peanut 2", SpawnGreasers },
+	{ PEDS::VANCE_3, "Vance 3", SpawnGreasers },
+	{ PEDS::JOHNNY_2, "Johnny 2", SpawnGreasers },
+	{ PEDS::BEATRICE, "Beatrice", SpawnNerds },
+	{ PEDS::ALGERNON, "Algernon", SpawnNerds },
+	{ PEDS::FATTY, "Fatty", SpawnNerds },
+	{ PEDS::MELVIN, "Melvin", SpawnNerds },
+	{ PEDS::THAD, "Thad", SpawnNerds },
+	{ PEDS::BUCKY, "Bucky", SpawnNerds },
+	{ PEDS::CORNELIUS, "Cornelius", SpawnNerds },
+	{ PEDS::EARNEST, "Earnest", SpawnNerds },
+	{ PEDS::DONALD, "Donald", SpawnNerds },
+	{ PEDS::BEATRICE_2, "Beatrice 2", SpawnNerds },
+	{ PEDS::FATTY_2, "Fatty 2", SpawnNerds },
+	{ PEDS::FATTY_3, "Fatty 3", SpawnNerds },
+	{ PEDS::DONALD_2, "Donald 2", SpawnNerds },
+	{ PEDS::THAD_2, "Thad 2", SpawnNerds },
+	{ PEDS::FATTY_4, "Fatty 4", SpawnNerds },
+	{ PEDS::ALGERNON_2, "Algernon 2", SpawnNerds },
+	{ PEDS::BUCKY_2, "Bucky 2", SpawnNerds },
+	{ PEDS::THAD_3, "Thad 3", SpawnNerds },
+	{ PEDS::EARNEST_2, "Earnest 2", SpawnNerds },
+	{ PEDS::THAD_4, "Thad 4", SpawnNerds },
+	{ PEDS::DAMON, "Damon", SpawnJocks },
+	{ PEDS::KIRBY, "Kirby", SpawnJocks },
+	{ PEDS::MANDY, "Mandy", SpawnJocks },
+	{ PEDS::DAN, "Dan", SpawnJocks },
+	{ PEDS::LUIS, "Luis", SpawnJocks },
+	{ PEDS::CASEY, "Casey", SpawnJocks },
+	{ PEDS::BO, "Bo", SpawnJocks },
+	{ PEDS::TED, "Ted", SpawnJocks },
+	{ PEDS::JURI, "Juri", SpawnJocks },
+	{ PEDS::MASCOT, "Mascot", SpawnJocks },
+	{ PEDS::LUIS_2, "Luis 2", SpawnJocks },
+	{ PEDS::MANDY_2, "Mandy 2", SpawnJocks },
+	{ PEDS::KIRBY_2, "Kirby 2", SpawnJocks },
+	{ PEDS::TED_2, "Ted 2", SpawnJocks },
+	{ PEDS::DAN_2, "Dan 2", SpawnJocks },
+	{ PEDS::DAMON_2, "Damon 2", SpawnJocks },
+	{ PEDS::CASEY_2, "Casey 2", SpawnJocks },
+	{ PEDS::DAMON_3, "Damon 3", SpawnJocks },
+	{ PEDS::BO_2, "Bo 2", SpawnJocks },
+	{ PEDS::DAMON_4, "Damon 4", SpawnJocks },
+	{ PEDS::JURI_2, "Juri 2", SpawnJocks },
+	{ PEDS::KIRBY_3, "Kirby 3", SpawnJocks },
+	{ PEDS::TED_3, "Ted 3", SpawnJocks },
+	{ PEDS::MANDY_3, "Mandy 3", SpawnJocks },
+	{ PEDS::BO_3, "Bo 3", SpawnJocks },
+	{ PEDS::CASEY_3, "Casey 3", SpawnJocks },
+	{ PEDS::JERRY, "Jerry", SpawnTownies },
+	{ PEDS::OTTO, "Otto", SpawnTownies },
+	{ PEDS::LEON, "Leon", SpawnTownies },
+	{ PEDS::DUNCAN, "Duncan", SpawnTownies },
+	{ PEDS::HENRY, "Henry", SpawnTownies },
+	{ PEDS::GURNEY, "Gurney", SpawnTownies },
+	{ PEDS::OMAR, "Omar", SpawnTownies },
+	{ PEDS::ZOE_2, "Zoe 2", SpawnTownies },
+	{ PEDS::EDGAR, "Edgar", SpawnTownies },
+	{ PEDS::OTTO_2, "Otto 2", SpawnTownies },
+	{ PEDS::LEON_2, "Leon 2", SpawnTownies },
+	{ PEDS::HENRY_2, "Henry 2", SpawnTownies },
+	{ PEDS::EDGAR_2, "Edgar 2", SpawnTownies },
+	{ PEDS::GURNEY_2, "Gurney 2", SpawnTownies },
+	{ PEDS::JERRY_2, "Jerry 2", SpawnTownies },
+	{ PEDS::LEON_3, "Leon 3", SpawnTownies },
+	{ PEDS::MAX, "Max", SpawnPrefects },
+	{ PEDS::SETH, "Seth", SpawnPrefects },
+	{ PEDS::EDWARD, "Edward", SpawnPrefects },
+	{ PEDS::KARL, "Karl", SpawnPrefects },
+	{ PEDS::THEO, "Theo", SpawnPrefects },
+	{ PEDS::GREGORY, "Gregory", SpawnPrefects },
+	{ PEDS::MISSPEABODY, "Ms. Peabody", SpawnTeachers },
+	{ PEDS::MRBURTON, "Mr. Burton", SpawnTeachers },
+	{ PEDS::MRGALLOWAY, "Mr. Galloway", SpawnTeachers },
+	{ PEDS::EDNA, "Edna", SpawnTeachers },
+	{ PEDS::MISSWINSTON, "Ms. Winston", SpawnTeachers },
+	{ PEDS::MRSMCRAE, "Mrs. Mcrae", SpawnTeachers },
+	{ PEDS::MRHUNTINGDON, "Mr. Huntingdon", SpawnTeachers },
+	{ PEDS::MRSCARVIN, "Mrs. Carvin", SpawnTeachers },
+	{ PEDS::MSPHILLIPS, "Ms. Phillips", SpawnTeachers },
+	{ PEDS::MRSLAWTER, "Mr. Slawter", SpawnTeachers },
+	{ PEDS::DRCRABBLESNITCH, "Dr. Crabblesnitch", SpawnTeachers },
+	{ PEDS::MRWATTS, "Mr. Watts", SpawnTeachers },
+	{ PEDS::NEIL, "Neil", SpawnTeachers },
+	{ PEDS::MRGALLOWAY_2, "Mr. Galloway 2", SpawnTeachers },
+	{ PEDS::MRWIGGINS, "Mr. Wiggins", SpawnTeachers },
+	{ PEDS::EDNA_2, "Edna 2", SpawnTeachers },
+	{ PEDS::MRBURTON_2, "Mr. Burton 2", SpawnTeachers },
+	{ PEDS::TEMP, "Geography Teacher", SpawnTeachers },
+	{ PEDS::TEMP_2, "Music Teacher", SpawnTeachers },
+	{ PEDS::OFFICERMONSON, "Officer Monson", SpawnCops },
+	{ PEDS::OFFICERWILLIAMS, "Officer Williams", SpawnCops },
+	{ PEDS::OFFICERMONSON_2, "Officer Monson 2", SpawnCops },
+	{ PEDS::OFFICERWILLIAMS_2, "Officer Williams 2", SpawnCops },
+	{ PEDS::MRGRANT, "Mr. Grant", SpawnShopkeepers },
+	{ PEDS::MISSABBY, "Ms. Abby", SpawnShopkeepers },
+	{ PEDS::MIHAILOVICH, "Mihailovich", SpawnShopkeepers },
+	{ PEDS::OSBOURNE, "Osbourne", SpawnShopkeepers },
+	{ PEDS::CHUCK, "Chuck", SpawnShopkeepers },
+	{ PEDS::IAN, "Ian", SpawnShopkeepers },
+	{ PEDS::DENNY, "Denny", SpawnShopkeepers },
+	{ PEDS::KRAKAUER, "Krakauer", SpawnShopkeepers },
+	{ PEDS::MRMORATTI, "Mr. Moratti", SpawnShopkeepers },
+	{ PEDS::HANDY, "Handy", SpawnShopkeepers },
+	{ PEDS::BETTY, "Betty", SpawnShopkeepers },
+	{ PEDS::MRLUNTZ, "Mr. Luntz", SpawnTownsfolk },
+	{ PEDS::DRBAMBILLO, "Dr. Bambillo", SpawnTownsfolk },
+	{ PEDS::MRSULLIVAN, "Mr. Sullivan", SpawnTownsfolk },
+	{ PEDS::MSKOPKE, "Ms. Kopke", SpawnTownsfolk },
+	{ PEDS::MSRUSHINSKI, "Ms. Rushinski", SpawnTownsfolk },
+	{ PEDS::MSISAACS, "Ms. Isaacs", SpawnTownsfolk },
+	{ PEDS::BETHANYJONES, "Bethany Jones", SpawnTownsfolk },
+	{ PEDS::OROURKE, "Orourke", SpawnTownsfolk },
+	{ PEDS::ZACKOWENS, "Zack Owens", SpawnTownsfolk },
+	{ PEDS::TOBIASMASON, "Tobias Mason", SpawnTownsfolk },
+	{ PEDS::MROH, "Mr. Oh", SpawnTownsfolk },
+	{ PEDS::MRBRECKINDALE, "Mr. Breckindale", SpawnTownsfolk },
+	{ PEDS::MRDOOLIN, "Mr. Doolin", SpawnTownsfolk },
+	{ PEDS::NATE, "Nate", SpawnTownsfolk },
+	{ PEDS::MRCARMICHAEL, "Mr. Carmichael", SpawnTownsfolk },
+	{ PEDS::NICKYCHARLES, "Nicky Charles", SpawnTownsfolk },
+	{ PEDS::FREELEY, "Freeley", SpawnTownsfolk },
+	{ PEDS::DORSEY, "Dorsey", SpawnTownsfolk },
+	{ PEDS::HECTOR, "Hector", SpawnTownsfolk },
+	{ PEDS::MARIATHERESA, "Mariatheresa", SpawnTownsfolk },
+	{ PEDS::FENWICK, "Fenwick", SpawnTownsfolk },
+	{ PEDS::MRSVENSON, "Mr. Svenson", SpawnTownsfolk },
+	{ PEDS::MRSMITH, "Mr. Smith", SpawnTownsfolk },
+	{ PEDS::BRANDY, "Brandy", SpawnTownsfolk },
+	{ PEDS::CRYSTAL, "Crystal", SpawnTownsfolk },
+	{ PEDS::MRMARTIN, "Mr. Martin", SpawnTownsfolk },
+	{ PEDS::MRRAMIREZ, "Mr. Ramirez", SpawnTownsfolk },
+	{ PEDS::MRHUNTINGDON_2, "Mr. Huntingdon 2", SpawnTownsfolk },
+	{ PEDS::FLOYD, "Floyd", SpawnTownsfolk },
+	{ PEDS::STAN, "Stan", SpawnTownsfolk },
+	{ PEDS::MRBUBA, "Mr. Buba", SpawnTownsfolk },
+	{ PEDS::MRGORDON, "Mr. Gordon", SpawnTownsfolk },
+	{ PEDS::MRSLISBURN, "Mrs. Lisburn", SpawnTownsfolk },
+	{ PEDS::ALFRED, "Alfred", SpawnTownsfolk },
+	{ PEDS::PARIS, "Paris", SpawnTownsfolk },
+	{ PEDS::COURTNEY, "Courtney", SpawnTownsfolk },
+	{ PEDS::DELILAH, "Delilah", SpawnTownsfolk },
+	{ PEDS::DREW, "Drew", SpawnTownsfolk },
+	{ PEDS::CASTILLO, "Castillo", SpawnTownsfolk },
+	{ PEDS::MCINNIS, "Mcinnis", SpawnTownsfolk },
+	{ PEDS::JOHNSON, "Johnson", SpawnTownsfolk },
+	{ PEDS::MCINNIS_2, "Mcinnis 2", SpawnTownsfolk },
+	{ PEDS::MCINNIS_3, "Mcinnis 3", SpawnTownsfolk },
+	{ PEDS::TEMP_5, "Hobo Santa", SpawnTownsfolk },
+	{ PEDS::TEMP_6, "Santa", SpawnTownsfolk },
+	{ PEDS::TEMP_7, "Santa NB", SpawnTownsfolk },
+	{ PEDS::RAT, "Rat", SpawnMiscellaneous },
+	{ PEDS::PITBULL, "Pitbull", SpawnMiscellaneous },
+	{ PEDS::PITBULL_2, "Pitbull 2", SpawnMiscellaneous },
+	{ PEDS::PITBULL_3, "Pitbull 3", SpawnMiscellaneous },
+	{ PEDS::PUNCHBAG, "Punchbag", SpawnMiscellaneous },
+};
+
+// The existing model-swap list contains the spawn list plus regular Jimmy.
+// Prepend him so he is first in both All Peds and Students.
+static const std::vector<SpawnPedChoice> ModelPedChoices = []
+{
+	std::vector<SpawnPedChoice> choices = { { PEDS::PLAYER, "Jimmy", SpawnStudents } };
+	choices.insert(choices.end(), std::begin(SpawnPedChoices), std::end(SpawnPedChoices));
+	return choices;
+}();
 
 static int PedEnumMap[] = {
 	PEDS::PLAYER, PEDS::ZOE, PEDS::BEATRICE, PEDS::ALGERNON,
@@ -5155,86 +5142,14 @@ void gui::Render() noexcept
 
 				if (ImGui::BeginTabItem("Ped"))
 				{
-					const char* items2[] = { "Zoe", "Beatrice", "Algernon", "Fatty", "Melvin",
-						"Thad", "Bucky", "Cornelius", "Earnest", "Donald", "Damon", "Kirby", "Mandy",
-						"Dan", "Luis", "Casey", "Bo", "Ted", "Juri", "Peanut", "Hal", "Johnny",
-						"Lefty", "Lola", "Lucky", "Vance", "Ricky", "Norton", "Gord", "Tad",
-						"Chad", "Bif", "Justin", "Bryce", "Bryce 2", "Darby", "Pinky", "Angie",
-						"Parker", "Jerry", "Otto", "Leon", "Duncan", "Henry", "Gurney",
-						"Omar", "Zoe 2", "Max", "Seth", "Edward", "Karl", "Theo", "Ms. Peabody",
-						"Mr. Burton", "Mr. Luntz", "Mr. Galloway", "Edna", "Ms. Winston", "Mrs. Mcrae",
-						"Mr. Huntingdon", "Mrs. Carvin", "Ms. Phillips", "Mr. Slawter", "Dr. Crabblesnitch",
-						"Sheldon", "Christy", "Gloria", "Pedro", "Constantinos", "Ray",
-						"Ivan", "Trevor", "Eunice", "Russell", "Dr. Bambillo",
-						"Mr. Sullivan", "Ms. Kopke", "Ms. Rushinski", "Ms. Isaacs", "Bethany Jones",
-						"Orourke", "Officer Monson", "Zack Owens", "Trent", "Tobias Mason",
-						"Mr. Grant", "Mascot", "Mr. Oh", "Christy 2", "Edgar",
-						"Luis 2", "Mandy 2", "Pinky 2", "Beatrice 2",
-						"Lola 2", "Officer Williams", "Jimmy Wrestling", "Davis", "Mr. Breckindale",
-						"Mr. Doolin", "Troy", "Nate", "Mr. Carmichael", "Nicky Charles",
-						"Mr. Watts", "Ms. Abby", "Mihailovich", "Kirby 2", "Ted 2",
-						"Dan 2", "Damon 2", "Freeley", "Dorsey", "Hector",
-						"Osbourne", "Chad 2", "Justin 2", "Parker 2", "Mariatheresa",
-						"Bob", "Fatty 2", "Chuck", "Ian", "Fenwick",
-						"Neil", "Mr. Svenson", "Denny", "Mr. Galloway 2", "Gary",
-						"Krakauer", "Mr. Moratti", "Bif 2", "Peter", "Mr. Smith",
-						"Rat", "Melody", "Karen", "Gordon", "Brandy",
-						"Pitbull", "Lance", "Crystal", "Mr. Martin", "Ethan",
-						"Wade", "Tom", "Mr. Ramirez", "Mr. Huntingdon 2", "Otto 2",
-						"Mr. Wiggins", "Floyd", "Leon 2", "Henry 2", "Fatty 3",
-						"Stan", "Handy", "Gregory", "Pedro 2", "Gary 2",
-						"Lucky 2", "Donald 2", "Parker 3", "Casey 2", "Peter 2",
-						"Angie 2", "Pinky 3", "Damon 3", "Gordon 2", "Ivan 2",
-						"Trevor 2", "Bif 3", "Vance 2", "Thad 2", "Pinky 4",
-						"Russell 2", "Tad 2", "Bryce 3", "Justin 3", "Angie 3",
-						"Christy 3", "Pinky 5", "Mr. Buba", "Mr. Gordon", "Mrs. Lisburn",
-						"Fatty 4", "Betty", "Lightning", "Zeke", "Alfred",
-						"Paris", "Courtney", "Delilah", "Drew", "Castillo",
-						"Edgar 2", "Gurney 2", "Jerry 2", "Leon 3", "Hal 2",
-						"Norton 2", "Peanut 2", "Vance 3", "Bo 2", "Damon 4",
-						"Juri 2", "Kirby 3", "Algernon 2", "Bucky 2", "Thad 3",
-						"Parker 4", "Justin 4", "Tad 3", "Gord 2", "Earnest 2",
-						"Ted 3", "Johnny 2", "Darby 2", "Pitbull 2", "Pitbull 3", "Edna 2",
-						"Mcinnis", "Johnson", "Thad 4", "Sheldon 2", "Pedro 3",
-						"Ivan 3", "Trevor 3", "Mr. Burton 2", "Mandy 3", "Bo 3",
-						"Casey 3", "Punchbag", "Officer Monson 2", "Constantinos 2", "Mcinnis 2",
-						"Mcinnis 3", "Officer Williams 2", "Bryce 4", "Bryce 5", "Chad 3",
-						"Chad 4", "Bif 4", "Justin 5", "Justin 6", "Parker 5",
-						"Parker 6", "Geography Teacher", "Music Teacher", "Elf F", "Elf M",
-						"Hobo Santa", "Santa", "Santa NB", "Peter 3", "Eunice 2", "Melody 2",
-						"Pedro 4" 
-					};
-
-					static int selectedItem2 = 0; // Index of the selected item
-
-					static ImGuiTextFilter filter;
-
-					ImGui::SetNextItemWidth(450.0f * scale);
-
-					if (ImGui::BeginCombo("Select an option", items2[selectedItem2]))
-					{
-						//ImGui::SameLine();
-						ImGui::SetNextItemWidth(350.0f * scale);
-
-						ImGui::InputText("Search Ped", filter.InputBuf, IM_ARRAYSIZE(filter.InputBuf));
-						filter.Build();
-						for (int n = 0; n < IM_ARRAYSIZE(items2); n++)
-						{
-							if (filter.PassFilter(items2[n]) || filter.InputBuf[0] == '\0')
-							{
-								bool is_selected = (selectedItem2 == n);
-								if (ImGui::Selectable(items2[n], is_selected))
-									selectedItem2 = n;
-								if (is_selected)
-									ImGui::SetItemDefaultFocus();
-							}
-						}
-						ImGui::EndCombo();
-					}
+					static PedPickerState spawnPickerState(IM_ARRAYSIZE(SpawnPedCategories));
+					const PEDS selectedSpawnPed = static_cast<PEDS>(DrawPedPicker("SpawnPedPicker", spawnPickerState,
+						SpawnPedChoices, IM_ARRAYSIZE(SpawnPedChoices),
+						SpawnPedCategories, IM_ARRAYSIZE(SpawnPedCategories), "Search Ped", scale));
 
 					if (ImGui::Button("Create Ped"))
 					{
-						Spawn_PED((PEDS)(selectedItem2 + 2));
+						Spawn_PED(selectedSpawnPed);
 
 						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 					}
@@ -5246,97 +5161,24 @@ void gui::Render() noexcept
 					}
 					ImGui::NewLine();
 					
-					ImGui::PushID("MyCombo2");
-
-					const char* items5[] = { "Jimmy", "Zoe", "Beatrice", "Algernon", "Fatty", "Melvin",
-						"Thad", "Bucky", "Cornelius", "Earnest", "Donald", "Damon", "Kirby", "Mandy",
-						"Dan", "Luis", "Casey", "Bo", "Ted", "Juri", "Peanut", "Hal", "Johnny",
-						"Lefty", "Lola", "Lucky", "Vance", "Ricky", "Norton", "Gord", "Tad",
-						"Chad", "Bif", "Justin", "Bryce", "Bryce 2", "Darby", "Pinky", "Angie",
-						"Parker", "Jerry", "Otto", "Leon", "Duncan", "Henry", "Gurney",
-						"Omar", "Zoe 2", "Max", "Seth", "Edward", "Karl", "Theo", "Ms. Peabody",
-						"Mr. Burton", "Mr. Luntz", "Mr. Galloway", "Edna", "Ms. Winston", "Mrs. Mcrae",
-						"Mr. Huntingdon", "Mrs. Carvin", "Ms. Phillips", "Mr. Slawter", "Dr. Crabblesnitch",
-						"Sheldon", "Christy", "Gloria", "Pedro", "Constantinos", "Ray",
-						"Ivan", "Trevor", "Eunice", "Russell", "Dr. Bambillo",
-						"Mr. Sullivan", "Ms. Kopke", "Ms. Rushinski", "Ms. Isaacs", "Bethany Jones",
-						"Orourke", "Officer Monson", "Zack Owens", "Trent", "Tobias Mason",
-						"Mr. Grant", "Mascot", "Mr. Oh", "Christy 2", "Edgar",
-						"Luis 2", "Mandy 2", "Pinky 2", "Beatrice 2",
-						"Lola 2", "Officer Williams", "Jimmy Wrestling", "Davis", "Mr. Breckindale",
-						"Mr. Doolin", "Troy", "Nate", "Mr. Carmichael", "Nicky Charles",
-						"Mr. Watts", "Ms. Abby", "Mihailovich", "Kirby 2", "Ted 2",
-						"Dan 2", "Damon 2", "Freeley", "Dorsey", "Hector",
-						"Osbourne", "Chad 2", "Justin 2", "Parker 2", "Mariatheresa",
-						"Bob", "Fatty 2", "Chuck", "Ian", "Fenwick",
-						"Neil", "Mr. Svenson", "Denny", "Mr. Galloway 2", "Gary",
-						"Krakauer", "Mr. Moratti", "Bif 2", "Peter", "Mr. Smith",
-						"Rat", "Melody", "Karen", "Gordon", "Brandy",
-						"Pitbull", "Lance", "Crystal", "Mr. Martin", "Ethan",
-						"Wade", "Tom", "Mr. Ramirez", "Mr. Huntingdon 2", "Otto 2",
-						"Mr. Wiggins", "Floyd", "Leon 2", "Henry 2", "Fatty 3",
-						"Stan", "Handy", "Gregory", "Pedro 2", "Gary 2",
-						"Lucky 2", "Donald 2", "Parker 3", "Casey 2", "Peter 2",
-						"Angie 2", "Pinky 3", "Damon 3", "Gordon 2", "Ivan 2",
-						"Trevor 2", "Bif 3", "Vance 2", "Thad 2", "Pinky 4",
-						"Russell 2", "Tad 2", "Bryce 3", "Justin 3", "Angie 3",
-						"Christy 3", "Pinky 5", "Mr. Buba", "Mr. Gordon", "Mrs. Lisburn",
-						"Fatty 4", "Betty", "Lightning", "Zeke", "Alfred",
-						"Paris", "Courtney", "Delilah", "Drew", "Castillo",
-						"Edgar 2", "Gurney 2", "Jerry 2", "Leon 3", "Hal 2",
-						"Norton 2", "Peanut 2", "Vance 3", "Bo 2", "Damon 4",
-						"Juri 2", "Kirby 3", "Algernon 2", "Bucky 2", "Thad 3",
-						"Parker 4", "Justin 4", "Tad 3", "Gord 2", "Earnest 2",
-						"Ted 3", "Johnny 2", "Darby 2", "Pitbull 2", "Pitbull 3", "Edna 2",
-						"Mcinnis", "Johnson", "Thad 4", "Sheldon 2", "Pedro 3",
-						"Ivan 3", "Trevor 3", "Mr. Burton 2", "Mandy 3", "Bo 3",
-						"Casey 3", "Punchbag", "Officer Monson 2", "Constantinos 2", "Mcinnis 2",
-						"Mcinnis 3", "Officer Williams 2", "Bryce 4", "Bryce 5", "Chad 3",
-						"Chad 4", "Bif 4", "Justin 5", "Justin 6", "Parker 5",
-						"Parker 6", "Geography Teacher", "Music Teacher", "Elf F", "Elf M",
-						"Hobo Santa", "Santa", "Santa NB", "Peter 3", "Eunice 2", "Melody 2",
-						"Pedro 4" 
-					};
-
-					static int selectedItem5 = 0; // Index of the selected item
-
-					static ImGuiTextFilter filter2;
-
-					ImGui::SetNextItemWidth(450.0f * scale);
-
-					if (ImGui::BeginCombo("Select an option", items5[selectedItem5]))
-					{
-						ImGui::SetNextItemWidth(350.0f * scale);
-
-						ImGui::InputText("Search Model", filter2.InputBuf, IM_ARRAYSIZE(filter2.InputBuf));
-						filter2.Build();
-						for (int n = 0; n < IM_ARRAYSIZE(items5); n++)
-						{
-							if (filter2.PassFilter(items5[n]) || filter2.InputBuf[0] == '\0')
-							{
-								bool is_selected = (selectedItem5 == n);
-								if (ImGui::Selectable(items5[n], is_selected))
-									selectedItem5 = n;
-								if (is_selected)
-									ImGui::SetItemDefaultFocus();
-							}
-						}
-						ImGui::EndCombo();
-					}
-					ImGui::PopID();
+					static PedPickerState modelPickerState(IM_ARRAYSIZE(SpawnPedCategories));
+					const PEDS selectedModelPed = static_cast<PEDS>(DrawPedPicker("ModelPedPicker", modelPickerState,
+						ModelPedChoices.data(), static_cast<int>(ModelPedChoices.size()),
+						SpawnPedCategories, IM_ARRAYSIZE(SpawnPedCategories), "Search Model", scale));
 
 					static bool keepJimmyTraitsOnSwap = false;
 					if (ImGui::Button("Swap Model"))
 					{
-						Swap_Model((PEDS)PedEnumMap[selectedItem5 + 0], keepJimmyTraitsOnSwap);
+						Swap_Model(selectedModelPed, keepJimmyTraitsOnSwap);
 
 						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 					}
 					if (ImGui::Checkbox("Retain controls + model voice", &keepJimmyTraitsOnSwap))
 						PlayToggleSound(keepJimmyTraitsOnSwap);
+					
+					ImGui::SameLine();
 					HelpMarker("Takes effect on the next model swap. Keeps Jimmy's movement and attacks while using the selected model's voice when available.");
-					//ImGui::SameLine();
-					//HelpMarker("At first, using Swap Model followed by Alt+Tabbing was known to crash the game, but I think I have fixed this issue");
+					ImGui::NewLine();
 
 					if (ImGui::TreeNode("Set Ped Flags (Player)"))
 					{

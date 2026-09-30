@@ -130,18 +130,7 @@ inline float measuredGameFps = 0.0f;
 	inline bool toggle15 = false;  // No-Clip
 // Teleport to Saved Location
 	inline int JumpBack8{};
-	//int pCoords2{};
-	//int xpos{};
-	//int ypos{};
-	//int zpos{};
-	//int xpos2{};
-	//int ypos2{};
-	//int zpos2{};
-	//float yincrease{50};
-	//inline bool toggle8 = false;  // Teleport to Saved Location checkbox
-	//inline bool toggle8_0 = false;  // Save Location
-	//inline bool toggle8_1 = false;  // Teleport to Saved Location
-	//inline bool toggle8_2 = false;  // Undo Teleport
+
 // Pickup Coords
 	inline int JumpBack16{};
 	inline uintptr_t Collectible_Coord_Base{};
