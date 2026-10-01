@@ -2902,7 +2902,7 @@ static const SpawnPedChoice SpawnPedChoices[] = {
 	{ PEDS::PUNCHBAG, "Punchbag", SpawnMiscellaneous },
 };
 
-// The existing model-swap list contains the spawn list plus regular Jimmy.
+// The shared picker contains every model, including regular Jimmy for model swapping.
 // Prepend him so he is first in both All Peds and Students.
 static const std::vector<SpawnPedChoice> ModelPedChoices = []
 {
@@ -3020,6 +3020,10 @@ bool Can_Spawn_Ped()
 
 void Spawn_PED(PEDS ped)
 {
+	// Jimmy's regular player model is selectable for swapping, but cannot be spawned.
+	if (ped == PEDS::PLAYER)
+		return;
+
 	DWORD playerX_ptr = mem::FindAddress(modulebase + 0x82AA68, { 0x30 });
 	DWORD playerY_ptr = mem::FindAddress(modulebase + 0x82AA68, { 0x34 });
 	DWORD playerZ_ptr = mem::FindAddress(modulebase + 0x82AA68, { 0x38 });
@@ -5142,37 +5146,41 @@ void gui::Render() noexcept
 
 				if (ImGui::BeginTabItem("Ped"))
 				{
-					static PedPickerState spawnPickerState(IM_ARRAYSIZE(SpawnPedCategories));
-					const PEDS selectedSpawnPed = static_cast<PEDS>(DrawPedPicker("SpawnPedPicker", spawnPickerState,
-						SpawnPedChoices, IM_ARRAYSIZE(SpawnPedChoices),
+					static PedPickerState pedPickerState(IM_ARRAYSIZE(SpawnPedCategories));
+					const PEDS selectedPed = static_cast<PEDS>(DrawPedPicker("SharedPedPicker", pedPickerState,
+						ModelPedChoices.data(), static_cast<int>(ModelPedChoices.size()),
 						SpawnPedCategories, IM_ARRAYSIZE(SpawnPedCategories), "Search Ped", scale));
 
+					const bool canSpawnSelectedPed = selectedPed != PEDS::PLAYER;
+					ImGui::BeginDisabled(!canSpawnSelectedPed);
 					if (ImGui::Button("Create Ped"))
 					{
-						Spawn_PED(selectedSpawnPed);
+						Spawn_PED(selectedPed);
 
 						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 					}
+					ImGui::EndDisabled();
+					ImGui::SameLine(0.0f, ImGui::CalcTextSize("    ").x);
 					if (ImGui::Button("Delete All Peds"))
 					{
 						Destroy_All_Peds();
 
 						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 					}
-					ImGui::NewLine();
-					
-					static PedPickerState modelPickerState(IM_ARRAYSIZE(SpawnPedCategories));
-					const PEDS selectedModelPed = static_cast<PEDS>(DrawPedPicker("ModelPedPicker", modelPickerState,
-						ModelPedChoices.data(), static_cast<int>(ModelPedChoices.size()),
-						SpawnPedCategories, IM_ARRAYSIZE(SpawnPedCategories), "Search Model", scale));
+					if (!canSpawnSelectedPed)
+					{
+						ImGui::SameLine();
+						ImGui::TextDisabled("Jimmy is available for Swap Model only.");
+					}
 
 					static bool keepJimmyTraitsOnSwap = false;
 					if (ImGui::Button("Swap Model"))
 					{
-						Swap_Model(selectedModelPed, keepJimmyTraitsOnSwap);
+						Swap_Model(selectedPed, keepJimmyTraitsOnSwap);
 
 						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 					}
+					ImGui::SameLine(0.0f, ImGui::CalcTextSize("    ").x);
 					if (ImGui::Checkbox("Retain controls + model voice", &keepJimmyTraitsOnSwap))
 						PlayToggleSound(keepJimmyTraitsOnSwap);
 					
