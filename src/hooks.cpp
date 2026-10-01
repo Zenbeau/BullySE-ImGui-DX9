@@ -1,3 +1,4 @@
+#include "TrainerLog.h"
 #include "hooks.h"
 #include "gui.h"
 
@@ -116,46 +117,46 @@ namespace
 
 void hooks::Setup()
 {
-	if (MH_Initialize())
+	if (TRAINER_LOG_STATUS("MH_Initialize", MH_Initialize()))
 		throw std::runtime_error("Unable to initialize minhook");
 
-	if (MH_CreateHook(
+	if (TRAINER_LOG_STATUS("MH_CreateHook EndScene", MH_CreateHook(
 		VirtualFunction(gui::device, 42),
 		&EndScene,
 		reinterpret_cast<void**>(&EndSceneOriginal)
-	)) throw std::runtime_error("Unable to hook EndScene()");
+	))) throw std::runtime_error("Unable to hook EndScene()");
 	
-	if (MH_CreateHook(
+	if (TRAINER_LOG_STATUS("MH_CreateHook Reset", MH_CreateHook(
 		VirtualFunction(gui::device, 16),
 		&Reset,
 		reinterpret_cast<void**>(&ResetOriginal)
-	)) throw std::runtime_error("Unable to hook Reset()");
+	))) throw std::runtime_error("Unable to hook Reset()");
 
-	if (MH_CreateHook(
+	if (TRAINER_LOG_STATUS("MH_CreateHook PlayerClothingRebuild", MH_CreateHook(
 		reinterpret_cast<void*>(modulebase + 0x2CCB20),
 		&PlayerClothingRebuild,
 		reinterpret_cast<void**>(&PlayerClothingRebuildOriginal)
-	)) throw std::runtime_error("Unable to hook player clothing rebuild");
+	))) throw std::runtime_error("Unable to hook player clothing rebuild");
 
-	if (MH_CreateHook(
+	if (TRAINER_LOG_STATUS("MH_CreateHook BuildSpeechEvent", MH_CreateHook(
 		reinterpret_cast<void*>(modulebase + 0x1A4AD0),
 		&BuildSpeechEvent,
 		reinterpret_cast<void**>(&BuildSpeechEventOriginal)
-	)) throw std::runtime_error("Unable to hook speech event builder");
+	))) throw std::runtime_error("Unable to hook speech event builder");
 
-	if (MH_CreateHook(
+	if (TRAINER_LOG_STATUS("MH_CreateHook BuildAmbientSpeechEvent", MH_CreateHook(
 		reinterpret_cast<void*>(modulebase + 0x1A4920),
 		&BuildAmbientSpeechEvent,
 		reinterpret_cast<void**>(&BuildAmbientSpeechEventOriginal)
-	)) throw std::runtime_error("Unable to hook ambient speech event builder");
+	))) throw std::runtime_error("Unable to hook ambient speech event builder");
 
-	if (MH_CreateHook(
+	if (TRAINER_LOG_STATUS("MH_CreateHook BuildSpatialSpeechEvent", MH_CreateHook(
 		reinterpret_cast<void*>(modulebase + 0x1A4E70),
 		&BuildSpatialSpeechEvent,
 		reinterpret_cast<void**>(&BuildSpatialSpeechEventOriginal)
-	)) throw std::runtime_error("Unable to hook spatial speech event builder");
+	))) throw std::runtime_error("Unable to hook spatial speech event builder");
 
-	if (MH_EnableHook(MH_ALL_HOOKS))
+	if (TRAINER_LOG_STATUS("MH_EnableHook", MH_EnableHook(MH_ALL_HOOKS)))
 		throw std::runtime_error("Unable to enable hooks");
 
 	gui::DestroyDirectX();
@@ -165,22 +166,23 @@ void hooks::Destroy() noexcept
 	dllUnloading.store(true, std::memory_order_release);
 	gui::RestoreWindowProcess();
 
-	MH_DisableHook(MH_ALL_HOOKS);
+	TRAINER_LOG_STATUS("MH_DisableHook", MH_DisableHook(MH_ALL_HOOKS));
 
 	// MinHook stops new detour entries but does not wait for callbacks that were
 	// already executing. Do not unmap their code until every callback returns.
 	while (activeDllCallbacks.load(std::memory_order_acquire) != 0)
 		Sleep(1);
 
-	MH_RemoveHook(MH_ALL_HOOKS);
-	MH_Uninitialize();
+	TRAINER_LOG_STATUS("MH_RemoveHook", MH_RemoveHook(MH_ALL_HOOKS));
+	TRAINER_LOG_STATUS("MH_Uninitialize", MH_Uninitialize());
 }
 
 long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 {
 	DllCallbackScope callbackScope;
+    TrainerLog::Callback();
 	if (dllUnloading.load(std::memory_order_acquire))
-		return EndSceneOriginal(device, device);
+		return TRAINER_LOG_STATUS("Original EndScene", EndSceneOriginal(device, device));
 
 	IDirect3DSurface9* currentRT = nullptr;
 	IDirect3DSurface9* backBuffer = nullptr;
@@ -201,7 +203,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 		gui::Render();
 	
 	static const auto returnAddress = _ReturnAddress();
-	const auto result = EndSceneOriginal(device, device);
+	const auto result = TRAINER_LOG_STATUS("Original EndScene", EndSceneOriginal(device, device));
 
 	// stop endscene from getting called twice (Cazz's code)
 	/*if (_ReturnAddress() != returnAddress)
@@ -214,6 +216,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 	if (GetAsyncKeyState(VK_INSERT) & 0x8000) {
 		if (!insertLast) {
 			gui::open = !gui::open;
+			TrainerLog::Menu(gui::open);
 			if (gui::open)
 				gui::CenterCursorInGameWindow();
 			insertLast = true;
@@ -763,18 +766,18 @@ HRESULT __stdcall hooks::Reset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* 
 {
 	DllCallbackScope callbackScope;
 	if (dllUnloading.load(std::memory_order_acquire))
-		return ResetOriginal(device, device, params);
+		return TRAINER_LOG_STATUS("ResetOriginal", ResetOriginal(device, device, params));
 
 	if (gui::setup)
 		ImGui_ImplDX9_InvalidateDeviceObjects();
 
-	const auto result = ResetOriginal(device, device, params);
+	const auto result = TRAINER_LOG_STATUS("ResetOriginal", ResetOriginal(device, device, params));
 
 	// A lost D3D9 device can reject Reset several times while the game changes
 	// focus. Recreating ImGui resources against that lost device leaves another
 	// invalid resource state for the next frame/reset attempt.
 	if (gui::setup && SUCCEEDED(result))
-		ImGui_ImplDX9_CreateDeviceObjects();
+		TRAINER_LOG_BOOL("ImGui_ImplDX9_CreateDeviceObjects", ImGui_ImplDX9_CreateDeviceObjects());
 
 	return result;
 }

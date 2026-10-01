@@ -1,3 +1,4 @@
+#include "TrainerLog.h"
 #include <stdexcept>
 #include <vector>
 #include <thread>
@@ -35,7 +36,7 @@ bool Hook(void* hookAddress, void* functionA, int length)
 		return false;
 
 	DWORD protection;
-	VirtualProtect(hookAddress, length, PAGE_EXECUTE_READWRITE, &protection);
+	TRAINER_LOG_WIN32("VirtualProtect", VirtualProtect(hookAddress, length, PAGE_EXECUTE_READWRITE, &protection));
 
 	memset(hookAddress, 0x90, length);
 
@@ -45,20 +46,20 @@ bool Hook(void* hookAddress, void* functionA, int length)
 	*(DWORD*)((DWORD)hookAddress + 1) = relativeAddress;
 
 	DWORD temp;
-	VirtualProtect(hookAddress, length, protection, &temp);
+	TRAINER_LOG_WIN32("VirtualProtect", VirtualProtect(hookAddress, length, protection, &temp));
 }
 
 // Function for restoring bytes back 
 void setmemory_back(void* AddressHere, BYTE* value, unsigned int Length)
 {
 	DWORD Protector;
-	VirtualProtect((LPVOID)AddressHere, Length, PAGE_EXECUTE_READWRITE, &Protector);
+	TRAINER_LOG_WIN32("VirtualProtect", VirtualProtect((LPVOID)AddressHere, Length, PAGE_EXECUTE_READWRITE, &Protector));
 
 	//memcpy(AddressHere, value, Length);
 	memcpy(AddressHere, (BYTE*)value, Length);
 	DWORD Temporary;
 
-	VirtualProtect((LPVOID)AddressHere, Length, Protector, &Temporary);
+	TRAINER_LOG_WIN32("VirtualProtect", VirtualProtect((LPVOID)AddressHere, Length, Protector, &Temporary));
 }
 
 namespace mem
@@ -3626,7 +3627,7 @@ bool gui::SetupWindowClass(const char* windowClassName) noexcept
 	windowClass.hIconSm = NULL;
 
 	// register
-	if (!RegisterClassEx(&windowClass))
+	if (!TRAINER_LOG_WIN32("RegisterClassEx", RegisterClassEx(&windowClass)))
 		return false;
 
 	return true;
@@ -3643,7 +3644,7 @@ void gui::DestroyWindowClass() noexcept
 bool gui::SetupWindow(const char* windowName) noexcept
 {
 	// create temp window
-	window = CreateWindow(
+	window = TRAINER_LOG_WIN32("CreateWindow", CreateWindow(
 		windowClass.lpszClassName,
 		windowName,
 		WS_OVERLAPPEDWINDOW,
@@ -3655,7 +3656,7 @@ bool gui::SetupWindow(const char* windowName) noexcept
 		0,
 		windowClass.hInstance,
 		0
-	);
+	));
 
 	if (!window)
 		return false;
@@ -3706,15 +3707,16 @@ bool gui::SetupDirectX() noexcept
 	params.Flags = NULL;
 	params.FullScreen_RefreshRateInHz = 0;
 	params.PresentationInterval = 0;
+	TrainerLog::Window(params.hDeviceWindow, "DX9 discovery window", false);
 
-	if (d3d9->CreateDevice(
+	if (TRAINER_LOG_STATUS("d3d9->CreateDevice", d3d9->CreateDevice(
 		D3DADAPTER_DEFAULT,
 		D3DDEVTYPE_NULLREF,
 		Get_Game_HWND(),
 		D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_DISABLE_DRIVER_MANAGEMENT,
 		&params,
 		&device
-	) < 0) return false;
+	)) < 0) return false;
 
 	return true;
 }
@@ -3756,44 +3758,44 @@ void gui::Setup()
 	// Improved Invulnerable hook (full no-collision).
 	DWORD module_address17_1 = modulebase + 0x1FA630;
 	JumpBack17_1 = module_address17_1 + 6;
-	Hook((void*)module_address17_1, (void*)TestHookCode17_1, 6);
+	TRAINER_LOG_BOOL("Hook TestHookCode17_1", Hook((void*)module_address17_1, (void*)TestHookCode17_1, 6));
 	DWORD module_address17_2 = modulebase + 0x1FA397;
 	JumpBack17_2 = module_address17_2 + 6;
-	Hook((void*)module_address17_2, (void*)TestHookCode17_2, 6);
+	TRAINER_LOG_BOOL("Hook TestHookCode17_2", Hook((void*)module_address17_2, (void*)TestHookCode17_2, 6));
 	DWORD module_address17_3 = modulebase + 0x1FA643;
 	JumpBack17_3 = module_address17_3 + 5;
-	Hook((void*)module_address17_3, (void*)TestHookCode17_3, 5);
+	TRAINER_LOG_BOOL("Hook TestHookCode17_3", Hook((void*)module_address17_3, (void*)TestHookCode17_3, 5));
 
 	// Godmode hook
 	DWORD module_address0 = modulebase + 0x783F0;
 	JumpBack0 = module_address0 + 9; // Address + length
-	Hook((void*)module_address0, (void*)TestHookCode0, 9);
+	TRAINER_LOG_BOOL("Hook TestHookCode0", Hook((void*)module_address0, (void*)TestHookCode0, 9));
 	
 	// Super and Ultra Damage hooks
 	DWORD module_address1 = modulebase + 0x78405;
 	JumpBack1 = module_address1 + 6; 
-	Hook((void*)module_address1, (void*)TestHookCode1, 6);
+	TRAINER_LOG_BOOL("Hook TestHookCode1", Hook((void*)module_address1, (void*)TestHookCode1, 6));
 
 	// Reverse Damage hook
 	callback = modulebase + 0x7B940;
 	DWORD module_address2 = modulebase + 0x20FEE0;
 	JumpBack2 = module_address2 + 5;
-	Hook((void*)module_address2, (void*)TestHookCode2, 5);
+	TRAINER_LOG_BOOL("Hook TestHookCode2", Hook((void*)module_address2, (void*)TestHookCode2, 5));
 
 	// Infinite Ammo hook
 	DWORD module_address3 = modulebase + 0x5CA38;
 	JumpBack3 = module_address3 + 5; 
-	Hook((void*)module_address3, (void*)TestHookCode3, 5);
+	TRAINER_LOG_BOOL("Hook TestHookCode3", Hook((void*)module_address3, (void*)TestHookCode3, 5));
 
 	//  Freeze Trouble Meter hooks  //
 	// Trouble Meter (access) hook
 	DWORD module_address4_0 = modulebase + 0x4F49B;
 	JumpBack4_0 = module_address4_0 + 6; 
-	Hook((void*)module_address4_0, (void*)TestHookCode4_0, 6);
+	TRAINER_LOG_BOOL("Hook TestHookCode4_0", Hook((void*)module_address4_0, (void*)TestHookCode4_0, 6));
 	// Trouble Meter (write) hook
 	DWORD module_address4_1 = modulebase + 0x77593;
 	JumpBack4_1 = module_address4_1 + 6; 
-	Hook((void*)module_address4_1, (void*)TestHookCode4_1, 6);
+	TRAINER_LOG_BOOL("Hook TestHookCode4_1", Hook((void*)module_address4_1, (void*)TestHookCode4_1, 6));
 	
 	// Max Money hook
 	/*DWORD module_address5 = modulebase + 0x2953EF;
@@ -3809,7 +3811,7 @@ void gui::Setup()
 	// View Angles hook
 	DWORD module_address7_0 = modulebase + 0x101B6F;
 	JumpBack7_0 = module_address7_0 + 6;
-	Hook((void*)module_address7_0, (void*)TestHookCode7_0, 6);
+	TRAINER_LOG_BOOL("Hook TestHookCode7_0", Hook((void*)module_address7_0, (void*)TestHookCode7_0, 6));
 	// Player Velocity hook
 	/*DWORD module_address7_1 = modulebase + 0x69B34;
 	JumpBack7_1 = module_address7_1 + 6;
@@ -3818,15 +3820,15 @@ void gui::Setup()
 	// the game's original collision-aware XYZ integration run.
 	DWORD module_address7_2 = modulebase + 0x7D7DF;
 	JumpBack7_2 = module_address7_2 + 7;
-	Hook((void*)module_address7_2, (void*)FlyPhysicsVelocityHook, 7);
+	TRAINER_LOG_BOOL("Hook FlyPhysicsVelocityHook", Hook((void*)module_address7_2, (void*)FlyPhysicsVelocityHook, 7));
 	DWORD finalVerticalVelocityAddress = modulebase + 0x7DA45;
 	JumpBackFlyVertical = finalVerticalVelocityAddress + 6;
-	Hook((void*)finalVerticalVelocityAddress, (void*)FinalVerticalFlyVelocityHook, 6);
+	TRAINER_LOG_BOOL("Hook FinalVerticalFlyVelocityHook", Hook((void*)finalVerticalVelocityAddress, (void*)FinalVerticalFlyVelocityHook, 6));
 	// Neutralize gravity in the vehicle's own physics integrator. Forward/up/down
 	// movement is coordinate-based and applied after a collision-line test.
 	DWORD vehicleGravityAddress = modulebase + 0x698E2;
 	JumpBackVehicleGravity = vehicleGravityAddress + 6;
-	Hook((void*)vehicleGravityAddress, (void*)VehicleGravityHook, 6);
+	TRAINER_LOG_BOOL("Hook VehicleGravityHook", Hook((void*)vehicleGravityAddress, (void*)VehicleGravityHook, 6));
 
 	// Replace the vehicle camera's digital left/right selection with a
 	// proportional, persistent 360-degree orbit while vehicle cheats are active.
@@ -3835,12 +3837,12 @@ void gui::Setup()
 	VehicleCameraBaseDirection = modulebase + 0x10A400;
 	GetGameInputValue = modulebase + 0x338840;
 	JumpBackVehicleCamera = vehicleCameraDirectionAddress + 5;
-	Hook((void*)vehicleCameraDirectionAddress, (void*)VehicleCameraDirectionHook, 5);
+	TRAINER_LOG_BOOL("Hook VehicleCameraDirectionHook", Hook((void*)vehicleCameraDirectionAddress, (void*)VehicleCameraDirectionHook, 5));
 		
 	// No-Clip hook
 	DWORD module_address15 = modulebase + 0x2D6FB8;
 	JumpBack15 = module_address15 + 6;
-	Hook((void*)module_address15, (void*)TestHookCode15, 6);
+	TRAINER_LOG_BOOL("Hook TestHookCode15", Hook((void*)module_address15, (void*)TestHookCode15, 6));
 
 	// Teleport to Saved Location
 	/*DWORD module_address8 = modulebase + 0x49166;
@@ -3850,7 +3852,7 @@ void gui::Setup()
 	// Pickup Coords (access)
 	DWORD module_address16 = modulebase + 0x14B85;
 	JumpBack16 = module_address16 + 6;
-	Hook((void*)module_address16, (void*)TestHookCode16, 6);
+	TRAINER_LOG_BOOL("Hook TestHookCode16", Hook((void*)module_address16, (void*)TestHookCode16, 6));
 
 	// Pickup Coords 2 (write)
 	/*DWORD module_address16 = modulebase + 0x12E36;
@@ -3860,50 +3862,50 @@ void gui::Setup()
 	// Unlock All Weapons and Secret Weapons hook
 	DWORD module_address10 = modulebase + 0x5CF40;
 	JumpBack10 = module_address10 + 10;
-	Hook((void*)module_address10, (void*)TestHookCode10, 10);
+	TRAINER_LOG_BOOL("Hook TestHookCode10", Hook((void*)module_address10, (void*)TestHookCode10, 10));
 
 	// Unlock All Collectibles hook
 	DWORD module_address11 = modulebase + 0x26467;
 	JumpBack11 = module_address11 + 5;
-	Hook((void*)module_address11, (void*)TestHookCode11, 5);
+	TRAINER_LOG_BOOL("Hook TestHookCode11", Hook((void*)module_address11, (void*)TestHookCode11, 5));
 
 		//  Classroom Cheats hooks  //
 	// Freeze English Class Timer hook
 	DWORD module_address12_0 = modulebase + 0x2ED069;
 	JumpBack12_0 = module_address12_0 + 6;
-	Hook((void*)module_address12_0, (void*)TestHookCode12_0, 6);
+	TRAINER_LOG_BOOL("Hook TestHookCode12_0", Hook((void*)module_address12_0, (void*)TestHookCode12_0, 6));
 
 	// Freeze Biology Class Timer hook
 	DWORD module_address12_1 = modulebase + 0x2E43A4;
 	JumpBack12_1 = module_address12_1 + 6;
-	Hook((void*)module_address12_1, (void*)TestHookCode12_1, 6);
+	TRAINER_LOG_BOOL("Hook TestHookCode12_1", Hook((void*)module_address12_1, (void*)TestHookCode12_1, 6));
 
 	// Freeze Geography Class Timer hook
 	callback3 = modulebase + 0x2F4150;
 	DWORD module_address12_2 = modulebase + 0x2F6EA0;
 	JumpBack12_2 = module_address12_2 + 8;
-	Hook((void*)module_address12_2, (void*)TestHookCode12_2, 8);
+	TRAINER_LOG_BOOL("Hook TestHookCode12_2", Hook((void*)module_address12_2, (void*)TestHookCode12_2, 8));
 
 	// Freeze Math Class Timer hook
 	DWORD module_address12_3 = modulebase + 0x2F8DE4;
 	JumpBack12_3 = module_address12_3 + 6;
-	Hook((void*)module_address12_3, (void*)TestHookCode12_3, 6);
+	TRAINER_LOG_BOOL("Hook TestHookCode12_3", Hook((void*)module_address12_3, (void*)TestHookCode12_3, 6));
 
 	// Music Class Ez Progress % hook
 	DWORD module_address12_4 = modulebase + 0x2FAE50;
 	JumpBack12_4 = module_address12_4 + 7;
-	Hook((void*)module_address12_4, (void*)TestHookCode12_4, 7);
+	TRAINER_LOG_BOOL("Hook TestHookCode12_4", Hook((void*)module_address12_4, (void*)TestHookCode12_4, 7));
 
 	// Freeze Game Clock hook
 	DWORD module_address13 = modulebase + 0x26135;
 	JumpBack13 = module_address13 + 6;
-	Hook((void*)module_address13, (void*)TestHookCode13, 6);
+	TRAINER_LOG_BOOL("Hook TestHookCode13", Hook((void*)module_address13, (void*)TestHookCode13, 6));
 
 	// No HUD hook
 	callback2 = modulebase + 0x114EF0;
 	DWORD module_address14 = modulebase + 0x3B01C;
 	JumpBack14 = module_address14 + 5;
-	Hook((void*)module_address14, (void*)TestHookCode14, 5);
+	TRAINER_LOG_BOOL("Hook TestHookCode14", Hook((void*)module_address14, (void*)TestHookCode14, 5));
 
 	// Free Mouse Cursor hook
 	/*uintptr_t functionBaseAddress = reinterpret_cast<uintptr_t>(functionAddress);
@@ -3919,7 +3921,7 @@ void gui::Setup()
 	// Free Mouse Cursor hook (mouse/kb disabled)
 	DWORD module_address9 = modulebase + 0x10CD30;
 	JumpBack9 = module_address9 + 5;
-	Hook((void*)module_address9, (void*)TestHookCode9, 5);
+	TRAINER_LOG_BOOL("Hook TestHookCode9", Hook((void*)module_address9, (void*)TestHookCode9, 5));
 
 	// Give Weapon & Ammo call
 	Give_Weapon = (_Give_Weapon)(modulebase + 0x5D030);
@@ -3994,13 +3996,13 @@ void gui::Setup()
 
 	// ************ ImGui related ************ //
 
-	if (!SetupWindowClass("CheatClass001"))
+	if (!TRAINER_LOG_BOOL("SetupWindowClass", SetupWindowClass("CheatClass001")))
 		throw std::runtime_error("Failed to create window class.");
 
-	if (!SetupWindow("Cheat Window"))
+	if (!TRAINER_LOG_BOOL("SetupWindow", SetupWindow("Cheat Window")))
 		throw std::runtime_error("Failed to create window");
 
-	if (!SetupDirectX())
+	if (!TRAINER_LOG_BOOL("SetupDirectX", SetupDirectX()))
 		throw std::runtime_error("Failed to create device.");
 
 	DestroyWindow();
@@ -4011,12 +4013,13 @@ void gui::Setup()
 void gui::SetupMenu(LPDIRECT3DDEVICE9 device) noexcept
 {
 	auto params = D3DDEVICE_CREATION_PARAMETERS{ };
-	device->GetCreationParameters(&params);
+	TRAINER_LOG_STATUS("device->GetCreationParameters", device->GetCreationParameters(&params));
 
 	window = params.hFocusWindow;
+	TrainerLog::Window(window);
 
 	originalWindowProcess = reinterpret_cast<WNDPROC>(
-		SetWindowLongPtr(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(WindowProcess))
+		TRAINER_LOG_WIN32("SetWindowLongPtr", SetWindowLongPtr(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(WindowProcess)))
 		);
 	windowProcessInstalled = (originalWindowProcess != nullptr);
 
@@ -4036,12 +4039,14 @@ void gui::SetupMenu(LPDIRECT3DDEVICE9 device) noexcept
 	// font selection and size handled here
 	fontManager.LoadFont(io);
 
-	ImGui_ImplWin32_Init(window);
-	ImGui_ImplDX9_Init(device);
+	TRAINER_LOG_BOOL("ImGui_ImplWin32_Init", ImGui_ImplWin32_Init(window));
+	TRAINER_LOG_BOOL("ImGui_ImplDX9_Init", ImGui_ImplDX9_Init(device));
 
-	ImGui_ImplDX9_CreateDeviceObjects();
+	TRAINER_LOG_BOOL("ImGui_ImplDX9_CreateDeviceObjects", ImGui_ImplDX9_CreateDeviceObjects());
 		
 	setup = true;
+	TrainerLog::Write("ImGui DX9 renderer initialization completed; window valid=%s.", IsWindow(window) ? "yes" : "no");
+	TrainerLog::Flush();
 }
 
 void gui::RestoreWindowProcess() noexcept
@@ -4049,11 +4054,11 @@ void gui::RestoreWindowProcess() noexcept
 	if (!windowProcessInstalled || !window || !originalWindowProcess)
 		return;
 
-	SetWindowLongPtr(
+	TRAINER_LOG_WIN32("SetWindowLongPtr", SetWindowLongPtr(
 		window,
 		GWLP_WNDPROC,
 		reinterpret_cast<LONG_PTR>(originalWindowProcess)
-	);
+	));
 	windowProcessInstalled = false;
 
 	// Synchronize with the window thread after replacing the callback so a
@@ -5397,6 +5402,9 @@ void gui::Render() noexcept
 	ImGui::EndFrame();
 	ImGui::Render();
 	ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
+	TrainerLog::Submitted(open,
+		static_cast<int>(ImGui::GetDrawData()->DisplaySize.x), static_cast<int>(ImGui::GetDrawData()->DisplaySize.y),
+		ImGui::GetDrawData()->TotalVtxCount, ImGui::GetDrawData()->TotalIdxCount);
 }
 
 LRESULT CALLBACK WindowProcess(

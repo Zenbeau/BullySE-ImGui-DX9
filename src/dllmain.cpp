@@ -1,4 +1,5 @@
 #define WIN32_LEAN_AND_MEAN
+#include "TrainerLog.h"
 
 #include <Windows.h>
 #include <thread>
@@ -11,13 +12,19 @@
 //setup function
 void Setup(const HMODULE instance)
 {
+    TrainerLog::WorkerSession logSession(instance, "DX9");
 	try
 	{
+		TrainerLog::Write("Setting up existing game hooks and DX9 discovery device.");
+		TrainerLog::Flush();
 		gui::Setup();
 		hooks::Setup();
+		TrainerLog::Ready();
 	}
 	catch (const std::exception& error)
 	{
+		TrainerLog::Write("STARTUP FAILED: setup raised an exception; see preceding stage/results.");
+		TrainerLog::Flush();
 		MessageBeep(MB_ICONERROR);
 		MessageBox(
 			0,
@@ -30,13 +37,17 @@ void Setup(const HMODULE instance)
 	}
 
 	while (!((GetAsyncKeyState(VK_MENU) & 0x8000) && (GetAsyncKeyState(VK_END) & 0x8000))) {
+		TrainerLog::Heartbeat();
 		std::this_thread::sleep_for(std::chrono::milliseconds(200));
 	}
 
 UNLOAD:
+	TrainerLog::Write("Shutdown requested; restoring existing trainer state.");
+	TrainerLog::Flush();
 	hooks::Destroy();
 	gui::Destroy();
 
+	TrainerLog::Close();
 	FreeLibraryAndExitThread(instance, 0);
 }
 
