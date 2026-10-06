@@ -212,6 +212,8 @@ namespace gui
 {
 	// show menu?
 	inline bool open = false;
+	// Keep the toggle chord captured until both stick buttons are released.
+	inline bool controllerToggleHeld = false;
 
 	// is menu setup?
 	inline bool setup = false;
@@ -240,6 +242,7 @@ namespace gui
 
 	void SetupMenu(LPDIRECT3DDEVICE9 device) noexcept;
 	void RestoreWindowProcess() noexcept;
+	bool PrepareUnloadOnGameThread() noexcept;
 	void Destroy() noexcept;
 	void UpdateCursorClip() noexcept;
 	void ReleaseCursorClip() noexcept;

@@ -5,8 +5,29 @@ namespace hooks
 {
 	void Setup();
 	void Destroy() noexcept;
+	inline std::atomic_bool unloadRequested{ false };
+	inline std::atomic_bool unloadCleanupComplete{ false };
+	inline std::atomic_uintptr_t unloadRestorePlayer{ 0 };
+	inline std::atomic_bool unloadClothingRebuilt{ false };
 	inline std::atomic_uint16_t jimmySpeechAppearanceModel{ 0 };
 	inline std::atomic_bool useSwappedModelSpeech{ false };
+	inline std::atomic_uintptr_t nativeMaleStrikeNode{ 0 };
+	inline std::atomic_uint16_t nativeMaleStrikeModel{ 0 };
+	inline std::atomic_uintptr_t russellOffenseNode{ 0 };
+	inline std::atomic_uintptr_t russellRushNode{ 0 };
+	inline std::atomic_uintptr_t russellGrappleMovesNode{ 0 };
+	inline std::atomic_uintptr_t russellRushStartNode{ 0 };
+	inline std::atomic_uintptr_t russellSprintNode{ 0 };
+	inline std::atomic_uintptr_t russellSprintSourceNode{ 0 };
+	inline std::atomic_uint16_t russellOffenseModel{ 0 };
+
+	using EvaluateActionBranchFn = uintptr_t(__thiscall*)(void*, uintptr_t);
+	inline EvaluateActionBranchFn EvaluateActionBranchOriginal = nullptr;
+	uintptr_t __fastcall EvaluateActionBranch(void* node, void*, uintptr_t controller) noexcept;
+
+	using PlayActionTracksFn = void(__thiscall*)(void*, uintptr_t);
+	inline PlayActionTracksFn PlayActionTracksOriginal = nullptr;
+	void __fastcall PlayActionTracks(void* controller, void*, uintptr_t node) noexcept;
 
 	constexpr void* VirtualFunction(void* thisptr, size_t index) noexcept
 	{

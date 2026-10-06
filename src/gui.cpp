@@ -5,6 +5,7 @@
 #include <ctime>
 #include <windows.h>
 #include <cstdint>
+#include <cstring>
 #include <cmath>
 #include <limits>
 
@@ -1809,14 +1810,24 @@ _declspec(naked) void TestHookCode14()  // No HUD
 	}
 }
 
-_declspec(naked) void TestHookCode9()  // Free Mouse Cursor (mouse/kb disabled)
+_declspec(naked) void TestHookCode9()  // Free Mouse Cursor (game keyboard/mouse/controller input blocked)
 {
 	__asm
 	{
 	newmem:
 		cmp byte ptr[gui::open], 0x0
+		jne blockInput
+		cmp byte ptr[gui::controllerToggleHeld], 0x0
 		je code
-		mov al, 0
+	blockInput:
+		// Clear current/previous input snapshots and gamepad edge masks.
+		// Returning without this keeps the last held game buttons active.
+		push edi
+		lea edi, [ecx + 0x144]
+		mov ecx, 0x1DC
+		xor eax, eax
+		rep stosd
+		pop edi
 		ret
 
 	code:
@@ -2335,10 +2346,14 @@ static int DrawPedPicker(const char* pickerId, PedPickerState& state,
 		if (justOpened)
 		{
 			ImGui::SetScrollY(0.0f);
-			ImGui::SetKeyboardFocusHere();
+			// A controller can navigate directly into the list without activating text editing.
+			if (!ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown))
+				ImGui::SetKeyboardFocusHere();
 		}
 		ImGui::SetNextItemWidth(350.0f * scale);
 		const bool searchChanged = ImGui::InputText(searchLabel, filter.InputBuf, IM_ARRAYSIZE(filter.InputBuf));
+		if (justOpened)
+			ImGui::SetItemDefaultFocus();
 		if (searchChanged)
 			filter.Build();
 		ImGui::Separator();
@@ -3076,10 +3091,67 @@ _Model_Load5 Model_Load5;
 typedef DWORD(__cdecl* _Get_Ped_Act_Obj)(uintptr_t a1, int a2);
 _Get_Ped_Act_Obj Get_Ped_Act_Obj;
 
-// Initializes an action-tree controller with a new root. Unlike assigning the
-// root pointer directly, this also resets the controller's internal state.
-typedef void(__thiscall* _Initialize_Act_Tree)(uintptr_t controller, uintptr_t actTreeRoot);
-_Initialize_Act_Tree Initialize_Act_Tree;
+using SetPedTreeFn = void(__thiscall*)(uintptr_t, const char*, const char*);
+SetPedTreeFn Set_Ped_Action_Tree;
+SetPedTreeFn Set_Ped_AI_Tree;
+
+namespace
+{
+	struct RussellAnimationReference
+	{
+		uintptr_t owner = 0;
+		int localId = 0;
+	};
+	RussellAnimationReference russellAnimations[2];
+	uintptr_t russellTreeOwner = 0;
+
+	void ReleaseRussellAnimations(bool keepLoaded = false) noexcept
+	{
+		using ReleaseGroupFn = uint32_t(__stdcall*)(uintptr_t, int, int);
+		const auto releaseGroup = reinterpret_cast<ReleaseGroupFn>(modulebase + 0x2BD030);
+		for (auto& group : russellAnimations)
+		{
+			if (group.owner)
+				releaseGroup(group.owner, group.localId, keepLoaded ? 1 : 0);
+			group = {};
+		}
+	}
+
+	bool LoadRussellAnimations()
+	{
+		using FindGroupFn = int(__cdecl*)(const char*);
+		using GetGroupOwnerFn = uintptr_t(__cdecl*)(int, int*);
+		using RetainGroupFn = uint32_t(__stdcall*)(uintptr_t, int);
+		const auto findGroup = reinterpret_cast<FindGroupFn>(modulebase + 0x12DAD0);
+		const auto getOwner = reinterpret_cast<GetGroupOwnerFn>(modulebase + 0x12DB50);
+		const auto retainGroup = reinterpret_cast<RetainGroupFn>(modulebase + 0x2BD010);
+		const char* names[] = { "Russell", "Russell_Pbomb" };
+		int ids[2];
+		for (int i = 0; i < 2; ++i)
+		{
+			ids[i] = findGroup(names[i]);
+			if (ids[i] < 0)
+				return false;
+			Request_Model(ids[i], 4);
+		}
+		Load_All_Requested_Models(false);
+		for (int i = 0; i < 2; ++i)
+		{
+			RussellAnimationReference group;
+			group.owner = getOwner(ids[i], &group.localId);
+			const uintptr_t streamingInfo = Get_Model_Streaming_Info(ids[i]);
+			if (!group.owner || !streamingInfo ||
+				*reinterpret_cast<uint8_t*>(streamingInfo + 4) != 1 ||
+				retainGroup(group.owner, group.localId) != 0)
+			{
+				ReleaseRussellAnimations();
+				return false;
+			}
+			russellAnimations[i] = group;
+		}
+		return true;
+	}
+}
 
 //void Swap_Model(PEDS ped)  // skin only (weird bug with this when riding bicycles)
 //{
@@ -3106,6 +3178,19 @@ void Swap_Model(PEDS ped, bool keepJimmyTraits)
 		return;
 	hooks::jimmySpeechAppearanceModel.store(0, std::memory_order_release);
 	hooks::useSwappedModelSpeech.store(false, std::memory_order_release);
+	hooks::nativeMaleStrikeNode.store(0, std::memory_order_release);
+	hooks::nativeMaleStrikeModel.store(0, std::memory_order_release);
+	hooks::russellOffenseNode.store(0, std::memory_order_release);
+	hooks::russellRushNode.store(0, std::memory_order_release);
+	hooks::russellGrappleMovesNode.store(0, std::memory_order_release);
+	hooks::russellRushStartNode.store(0, std::memory_order_release);
+	hooks::russellSprintNode.store(0, std::memory_order_release);
+	hooks::russellSprintSourceNode.store(0, std::memory_order_release);
+	hooks::russellOffenseModel.store(0, std::memory_order_release);
+	if (russellTreeOwner == playerObj)
+		Set_Ped_Action_Tree(playerObj, nullptr, nullptr);
+	russellTreeOwner = 0;
+	ReleaseRussellAnimations();
 
 	if (keepJimmyTraits && ped != PEDS::PLAYER)
 	{
@@ -3125,23 +3210,51 @@ void Swap_Model(PEDS ped, bool keepJimmyTraits)
 		Full_Model_Changer(playerObj, ped, 1);
 	}
 
-	// Keep Jimmy's action tree so swapped skins remain player-controlled. The
-	// previous implementation wrote both action pointers directly and only ran
-	// a partial refresh, leaving the controller's cached state inconsistent.
-	// That stale state was later touched during the Alt+Tab/device-reset path.
-	uintptr_t playerModelInfo = *(uintptr_t*)(modulebase + 0x867738);
-	uintptr_t playerActComponent = *(uintptr_t*)(playerObj + 0x2E0);
-	if (playerModelInfo && playerActComponent)
+	// The game helper clears the old AI controller before installing PlayerAI.
+	// Combat stays native unless Jimmy's controls were explicitly retained.
+	Set_Ped_AI_Tree(playerObj, "/Global/PlayerAI", "Act/PlayerAI.act");
+
+	if (!keepJimmyTraits && (ped == PEDS::RUSSELL || ped == PEDS::RUSSELL_2))
 	{
-		uintptr_t playerActPath = *(uintptr_t*)(playerModelInfo + 0x6C);
-		if (playerActPath)
+		if (LoadRussellAnimations())
 		{
-			uintptr_t playerActRoot = Get_Ped_Act_Obj(playerActPath, 0);
-			if (playerActRoot)
-			{
-				*(uintptr_t*)(playerActComponent + 0x4B4) = playerActRoot;
-				Initialize_Act_Tree(playerActComponent + 0x358, playerActRoot);
-			}
+			Set_Ped_Action_Tree(playerObj, "/Global/BOSS_Russell", "Act/Anim/BOSS_Russell.act");
+			russellTreeOwner = playerObj;
+			const uintptr_t offenseNode = Get_Ped_Act_Obj(
+				reinterpret_cast<uintptr_t>("/Global/BOSS_Russell/Offense"), 0);
+			const char* rushPath = "/Global/BOSS_Russell/Offense/Special/Invincible/BarserkGrapple";
+			const uintptr_t rushNode = Get_Ped_Act_Obj(reinterpret_cast<uintptr_t>(rushPath), 0);
+			const uintptr_t grappleNode = Get_Ped_Act_Obj(reinterpret_cast<uintptr_t>(
+				"/Global/BOSS_Russell/Offense/Special/Invincible/BarserkGrapple/"
+				"BarserkGrapple_Antic/BarserkGrapple_RunCyc/BarserkGrappleMoves"), 0);
+			const uintptr_t rushStartNode = Get_Ped_Act_Obj(reinterpret_cast<uintptr_t>(
+				"/Global/BOSS_Russell/Offense/Special/Invincible/BarserkGrapple/BarserkGrapple_Antic"), 0);
+			const uintptr_t sprintNode = Get_Ped_Act_Obj(reinterpret_cast<uintptr_t>(
+				"/Global/BOSS_Russell/Default_KEY/ExecuteNodes/Free/SprintBasic/SprintBasic"), 0);
+			const uintptr_t sprintSourceNode = Get_Ped_Act_Obj(reinterpret_cast<uintptr_t>(
+				"/Global/B_Striker_A/Default_KEY/ExecuteNodes/Free/SprintBasic/SprintBasic"), 0);
+			hooks::russellOffenseModel.store(static_cast<uint16_t>(ped), std::memory_order_release);
+			hooks::russellRushNode.store(rushNode, std::memory_order_release);
+			hooks::russellGrappleMovesNode.store(grappleNode, std::memory_order_release);
+			hooks::russellRushStartNode.store(rushStartNode, std::memory_order_release);
+			hooks::russellSprintNode.store(sprintNode, std::memory_order_release);
+			hooks::russellSprintSourceNode.store(sprintSourceNode, std::memory_order_release);
+			hooks::russellOffenseNode.store(offenseNode, std::memory_order_release);
+		}
+		else
+			TrainerLog::Write("Russell animation loading failed; keeping the regular combat tree.");
+	}
+
+	if (!keepJimmyTraits && ped != PEDS::PLAYER)
+	{
+		const uintptr_t modelInfo = *(uintptr_t*)(modulebase + 0x867738 + static_cast<int>(ped) * 4);
+		const char* actionPath = modelInfo ? *(const char**)(modelInfo + 0x64) : nullptr;
+		if (actionPath && std::strcmp(actionPath, "/Global/CV_Male_A") == 0)
+		{
+			const uintptr_t strikeNode = Get_Ped_Act_Obj(
+				reinterpret_cast<uintptr_t>("/Global/CV_Male_A/Offense/Short/LightAttacks"), 0);
+			hooks::nativeMaleStrikeModel.store(static_cast<uint16_t>(ped), std::memory_order_release);
+			hooks::nativeMaleStrikeNode.store(strikeNode, std::memory_order_release);
 		}
 	}
 
@@ -3973,7 +4086,8 @@ void gui::Setup()
 	Model_Load5 = (_Model_Load5)(modulebase + 0x3C4F0);
 	Load_All_Requested_Models = (_Load_All_Requested_Models)(modulebase + 0x133EE0);
 	Get_Ped_Act_Obj = (_Get_Ped_Act_Obj)(modulebase + 0x1F5B10);
-	Initialize_Act_Tree = (_Initialize_Act_Tree)(modulebase + 0x1F3830);
+	Set_Ped_Action_Tree = reinterpret_cast<SetPedTreeFn>(modulebase + 0x740D0);
+	Set_Ped_AI_Tree = reinterpret_cast<SetPedTreeFn>(modulebase + 0x740C0);
 
 	Load_Projectile_Model = (_Load_Projectile_Model)(modulebase + 0xD9790);
 	//Projectile_Create = (_Projectile_Create)(modulebase + 0xD4AF0);
@@ -4016,6 +4130,8 @@ void gui::SetupMenu(LPDIRECT3DDEVICE9 device) noexcept
 	TRAINER_LOG_STATUS("device->GetCreationParameters", device->GetCreationParameters(&params));
 
 	window = params.hFocusWindow;
+	TrainerLog::Write("Renderer initialized on thread=%lu; window thread=%lu; D3D flags=0x%08lX.",
+		GetCurrentThreadId(), GetWindowThreadProcessId(window, nullptr), params.BehaviorFlags);
 	TrainerLog::Window(window);
 
 	originalWindowProcess = reinterpret_cast<WNDPROC>(
@@ -4024,7 +4140,8 @@ void gui::SetupMenu(LPDIRECT3DDEVICE9 device) noexcept
 	windowProcessInstalled = (originalWindowProcess != nullptr);
 
 	ImGui::CreateContext();
-	ImGuiIO& io = ImGui::GetIO(); (void)io;
+	ImGuiIO& io = ImGui::GetIO();
+	io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
 		
 	/*int my_image_width = 0;
 	int my_image_height = 0;
@@ -4137,11 +4254,55 @@ void gui::CenterCursorInGameWindow() noexcept
 		SetCursorPos(center.x, center.y);
 }
 
+bool gui::PrepareUnloadOnGameThread() noexcept
+{
+	const uintptr_t player = Get_Player_Object();
+	const uintptr_t restoring = hooks::unloadRestorePlayer.load(std::memory_order_acquire);
+	if (player && *reinterpret_cast<uint16_t*>(player + 0x10E) != 0)
+	{
+		// The compositor guard cannot leave with an NPC still installed. Use
+		// the same full swap/deferred refresh as the menu, on the game thread.
+		TrainerLog::Write("Unload: restoring Jimmy before removing clothing guard; previous model=%u.",
+			static_cast<unsigned>(*reinterpret_cast<uint16_t*>(player + 0x10E)));
+		hooks::unloadClothingRebuilt.store(false, std::memory_order_release);
+		hooks::unloadRestorePlayer.store(player, std::memory_order_release);
+		Swap_Model(PEDS::PLAYER, false);
+		return false;
+	}
+	if (player && !restoring && *reinterpret_cast<int*>(modulebase + 0x7CBC44) != 0)
+	{
+		// A menu swap back to Jimmy can already have queued this refresh.
+		hooks::unloadClothingRebuilt.store(false, std::memory_order_release);
+		hooks::unloadRestorePlayer.store(player, std::memory_order_release);
+		TrainerLog::Write("Unload: waiting for the already queued Jimmy clothing refresh.");
+		return false;
+	}
+	if (restoring && restoring == player)
+	{
+		// Observe the game's completed callback, not merely two rendering calls:
+		// loading, lost focus, and paused scenes can postpone the native refresh.
+		if (*reinterpret_cast<int*>(modulebase + 0x7CBC44) != 0 ||
+			!hooks::unloadClothingRebuilt.load(std::memory_order_acquire))
+			return false;
+		TrainerLog::Write("Unload: deferred player refresh finished; model=0.");
+	}
+	hooks::unloadRestorePlayer.store(0, std::memory_order_release);
+	return true;
+}
+
 void gui::Destroy() noexcept
 {
 	// ******* Cheats related... Restore bytes back when uninjecting cheat ******** //
 	ReleaseCursorClip();
 	RestoreCustomFpsLimit();
+	// The boss tree relies on our player input and sprint hooks. Clear our
+	// override before leaving the swapped character running without the trainer.
+	if (russellTreeOwner && russellTreeOwner == Get_Player_Object())
+		Set_Ped_Action_Tree(russellTreeOwner, nullptr, nullptr);
+	russellTreeOwner = 0;
+	// Balance our extra animation references without unloading groups that the
+	// currently swapped character may still be using after the trainer unloads.
+	ReleaseRussellAnimations(true);
 	fontManager.SaveConfiguration();
 	
 	// Invulnerable (melee attacks & grapple)  //; this one doesn't have victim object (cmp) anywhere, only damager
@@ -4277,9 +4438,14 @@ void gui::Destroy() noexcept
 	// ************************************************************************************ //
 	
 	// ImGui related
-	ImGui_ImplDX9_Shutdown();
-	ImGui_ImplWin32_Shutdown();
-	ImGui::DestroyContext();
+	if (ImGui::GetCurrentContext())
+	{
+		if (ImGui::GetIO().BackendRendererUserData)
+			ImGui_ImplDX9_Shutdown();
+		if (ImGui::GetIO().BackendPlatformUserData)
+			ImGui_ImplWin32_Shutdown();
+		ImGui::DestroyContext();
+	}
 
 	// Normally restored before hook teardown; this is an idempotent fallback.
 	RestoreWindowProcess();
@@ -4371,7 +4537,35 @@ void gui::Render() noexcept
 
 	ImGui_ImplDX9_NewFrame();
 	ImGui_ImplWin32_NewFrame();
+	// Hidden/unfocused menus must not consume navigation from gameplay.
+	const ImGuiConfigFlags navigationFlags = ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+	if (open && GetForegroundWindow() == window)
+		io.ConfigFlags |= navigationFlags;
+	else
+		io.ConfigFlags &= ~navigationFlags;
 	ImGui::NewFrame();
+	// Use the backend's XInput state instead of introducing a second controller poller.
+	static bool controllerChordLatched = false;
+	const bool hasController = (io.BackendFlags & ImGuiBackendFlags_HasGamepad) != 0;
+	const bool controllerL3 = hasController && ImGui::IsKeyDown(ImGuiKey_GamepadL3);
+	const bool controllerR3 = hasController && ImGui::IsKeyDown(ImGuiKey_GamepadR3);
+	if (!controllerL3 && !controllerR3)
+		controllerChordLatched = false;
+	else if (controllerL3 && controllerR3 && !controllerChordLatched)
+	{
+		controllerChordLatched = true;
+		if (GetForegroundWindow() == window)
+		{
+			open = !open;
+			TrainerLog::Menu(open);
+			if (open)
+				CenterCursorInGameWindow();
+		}
+	}
+	controllerToggleHeld = controllerChordLatched;
+	static bool wasOpen = false;
+	const bool justOpened = open && !wasOpen;
+	wasOpen = open;
 
 	//ImGui::GetIO().WantCaptureMouse = open;
 	ImGui::GetIO().MouseDrawCursor = open;
@@ -4396,6 +4590,8 @@ void gui::Render() noexcept
 		style->WindowTitleAlign = ImVec2(0.5, 0.5);
 		ImGui::SetWindowSize(ImVec2(800, 950));  // sets default window size (width, height)
 
+		if (justOpened)
+			ImGui::SetNextWindowFocus();
 		if (ImGui::Begin("Bully: Scholarship Edition (ImGui Trainer)", NULL, ImGuiWindowFlags_NoCollapse))
 		{
 			ImGui::PopStyleColor(6);
@@ -5434,20 +5630,51 @@ LRESULT CALLBACK WindowProcess(
 	}
 
 	// toggle menu
-	if (GetAsyncKeyState(VK_HOME) & 1)
+	if (message == WM_KEYUP && wideParam == VK_HOME)
 	{
+		ImGui_ImplWin32_WndProcHandler(window, message, wideParam, longParam);
 		gui::open = !gui::open;
+		TrainerLog::Menu(gui::open);
 		if (gui::open)
 			gui::CenterCursorInGameWindow();
+		return 0;
 	}
 
-	// pass messages to imgui
-	if (gui::open && ImGui_ImplWin32_WndProcHandler(
+	// Always forward focus, device changes and key releases to the backend.
+	const LRESULT imguiResult = ImGui_ImplWin32_WndProcHandler(
 		window,
 		message,
 		wideParam,
 		longParam
-	)) return 1L;
+	);
+	if (gui::open)
+	{
+		if (imguiResult)
+			return imguiResult;
+		switch (message)
+		{
+		case WM_KEYDOWN:
+		case WM_KEYUP:
+		case WM_CHAR:
+		case WM_MOUSEMOVE:
+		case WM_MOUSEWHEEL:
+		case WM_MOUSEHWHEEL:
+		case WM_LBUTTONDOWN:
+		case WM_LBUTTONUP:
+		case WM_LBUTTONDBLCLK:
+		case WM_RBUTTONDOWN:
+		case WM_RBUTTONUP:
+		case WM_RBUTTONDBLCLK:
+		case WM_MBUTTONDOWN:
+		case WM_MBUTTONUP:
+		case WM_MBUTTONDBLCLK:
+			return 0;
+		case WM_XBUTTONDOWN:
+		case WM_XBUTTONUP:
+		case WM_XBUTTONDBLCLK:
+			return TRUE;
+		}
+	}
 
 	/*static bool altKeyPressed = false;
 	static bool F4Pressed = false;
