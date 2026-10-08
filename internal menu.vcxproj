@@ -190,7 +190,11 @@
     <ClInclude Include="ext\assets\font.h" />
     <ClInclude Include="src\appearance.h" />
     <ClInclude Include="src\gui.h" />
+    <ClInclude Include="src\CreatePed.h" />
+    <ClInclude Include="src\ModelSwap.h" />
     <ClInclude Include="src\hooks.h" />
+    <ClInclude Include="src\NativePedProfiles.h" />
+    <ClInclude Include="src\NativePedExtras.h" />
     <ClInclude Include="ext\assets\stb_image.h" />
   </ItemGroup>
   <ItemGroup>
@@ -208,6 +212,8 @@
     <ClCompile Include="ext\minhook\trampoline.c" />
     <ClCompile Include="src\dllmain.cpp" />
     <ClCompile Include="src\gui.cpp" />
+    <ClCompile Include="src\CreatePed.cpp" />
+    <ClCompile Include="src\ModelSwap.cpp" />
     <ClCompile Include="src\hooks.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -217,5 +223,13 @@
   <ItemGroup>
     <ResourceCompile Include="BullySE-ImGui-DX9.rc" />
   </ItemGroup>
+  <PropertyGroup>
+    <OutDir>$(ProjectDir)build\</OutDir>
+    <IntDir>$(ProjectDir)build\intermediates\</IntDir>
+  </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- Keep the DLL and refresh a same-name ASI after every successful build. -->
+  <Target Name="CopyTrainerAsi" AfterTargets="Build" Condition="'$(ConfigurationType)' == 'DynamicLibrary' and '$(TargetExt)' == '.dll'">
+    <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(TargetDir)$(TargetName).asi" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

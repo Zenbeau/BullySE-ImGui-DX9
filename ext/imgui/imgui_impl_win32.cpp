@@ -351,6 +351,11 @@ void    ImGui_ImplWin32_NewFrame()
     // Process workarounds for known Windows key handling issues
     ImGui_ImplWin32_ProcessKeyEventsWorkarounds();
 
+    // The game's input handling can leave the message-based aggregate Shift
+    // state latched after release. Wheel routing needs the physical state.
+    io.AddKeyEvent(ImGuiKey_ModShift,
+        ((::GetAsyncKeyState(VK_LSHIFT) | ::GetAsyncKeyState(VK_RSHIFT)) & 0x8000) != 0);
+
     // Update OS mouse cursor with the cursor requested by imgui
     ImGuiMouseCursor mouse_cursor = io.MouseDrawCursor ? ImGuiMouseCursor_None : ImGui::GetMouseCursor();
     if (bd->LastMouseCursor != mouse_cursor)

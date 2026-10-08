@@ -2,6 +2,7 @@
 #include <d3d9.h>
 #include <cstdint>
 #include <atomic>
+#include <vector>
 
 		// ----------- Globals ----------- //
 inline HINSTANCE dll_handle;
@@ -205,6 +206,13 @@ void ForwardTime();
 void ReverseTime();
 
 HWND Get_Game_HWND();
+uintptr_t Get_Player_Object();
+namespace mem
+{
+	uintptr_t FindAddress(uintptr_t ptr, std::vector<unsigned int> offsets);
+}
+using LoadAllRequestedModelsFn = void(__cdecl*)(char);
+extern LoadAllRequestedModelsFn Load_All_Requested_Models;
 void PlayToggleSound(bool toggle);
 //void LoadAndDisplayTexture(IDirect3DDevice9* pDevice);
 

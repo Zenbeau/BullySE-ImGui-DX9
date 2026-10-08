@@ -6,114 +6,18 @@
 #include <intrin.h>
 #include <dinput.h>
 #include <cstring>
+#include <cmath>
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <vector>
+#include "ModelSwap.h"
 
 #include "../ext/minhook/minhook.h"
 
 #include "../ext/imgui/imgui.h"
 #include "../ext/imgui/imgui_impl_win32.h"
 #include "../ext/imgui/imgui_impl_dx9.h"
-
-namespace
-{
-	constexpr uint32_t InvalidSpeechEvent = 0xffffffff;
-	constexpr uint32_t SpeechEventCount = 0x1ed;
-
-	bool IsSwappedPlayerSpeaker(uintptr_t speaker) noexcept
-	{
-		const uint16_t model = hooks::jimmySpeechAppearanceModel.load(std::memory_order_acquire);
-		return !dllUnloading.load(std::memory_order_acquire) && model && speaker &&
-			speaker == *(uintptr_t*)(modulebase + 0x81AEA8) &&
-			*reinterpret_cast<uint16_t*>(speaker + 0x10E) == model;
-	}
-
-	uint32_t FindSpeechEvent(const char* name) noexcept
-	{
-		if (!name)
-			return InvalidSpeechEvent;
-		const char* const* names = reinterpret_cast<const char* const*>(modulebase + 0x6E74E8);
-		for (uint32_t id = 0; id < SpeechEventCount; ++id)
-			if (names[id] && std::strcmp(names[id], name) == 0)
-				return id;
-		return InvalidSpeechEvent;
-	}
-
-	bool ModelHasSpeechEvent(uint32_t eventId, uint16_t model) noexcept
-	{
-		using HasSpeechEventFn = uint8_t(__thiscall*)(uintptr_t, uint32_t, uint32_t);
-		return reinterpret_cast<HasSpeechEventFn>(modulebase + 0x19F3E0)(
-			modulebase + 0x8F4E10, eventId, model) != 0;
-	}
-
-	class ScopedPlayerSpeechModel final
-	{
-	public:
-		explicit ScopedPlayerSpeechModel(uintptr_t speaker) noexcept
-		{
-			if (!IsSwappedPlayerSpeaker(speaker))
-				return;
-
-			short* speakerModel = reinterpret_cast<short*>(speaker + 0x10E);
-			modelId = speakerModel;
-			visibleModel = *modelId;
-			*modelId = 0;
-		}
-
-		~ScopedPlayerSpeechModel() noexcept
-		{
-			if (modelId)
-				*modelId = visibleModel;
-		}
-
-		ScopedPlayerSpeechModel(const ScopedPlayerSpeechModel&) = delete;
-		ScopedPlayerSpeechModel& operator=(const ScopedPlayerSpeechModel&) = delete;
-
-	private:
-		short* modelId = nullptr;
-		short visibleModel = 0;
-	};
-
-	template <typename Invoke>
-	uint32_t* RoutePlayerSpeech(void* manager, uintptr_t speaker,
-		uint32_t originalEvent, Invoke&& invoke) noexcept
-	{
-		if (!IsSwappedPlayerSpeaker(speaker))
-			return invoke(originalEvent);
-
-		if (hooks::useSwappedModelSpeech.load(std::memory_order_acquire) &&
-			originalEvent < SpeechEventCount)
-		{
-			const char* const* names = reinterpret_cast<const char* const*>(modulebase + 0x6E74E8);
-			const char* name = names[originalEvent];
-			const char* generalEvent = nullptr;
-			if (name && std::strncmp(name, "PLAYER_TAUNT", 12) == 0)
-				generalEvent = "TAUNT";
-			else if (name && std::strncmp(name, "PLAYER_GREET", 12) == 0)
-				generalEvent = "GREET";
-			else if (name && std::strncmp(name, "PLAYER_APOLOGY", 14) == 0)
-				generalEvent = "TAUNT_RESPONSE_PLEAD";
-
-			const uint32_t exactEvent = name && std::strncmp(name, "PLAYER_", 7) == 0
-				? FindSpeechEvent(name + 7) : InvalidSpeechEvent;
-			const uint32_t broadEvent = FindSpeechEvent(generalEvent);
-			const uint16_t model = hooks::jimmySpeechAppearanceModel.load(std::memory_order_acquire);
-			const uint32_t candidates[] = { exactEvent, broadEvent };
-			for (uint32_t candidate : candidates)
-			{
-				if (candidate == InvalidSpeechEvent || !ModelHasSpeechEvent(candidate, model))
-					continue;
-
-				int* speechResult = reinterpret_cast<int*>(reinterpret_cast<uintptr_t>(manager) + 0xA88);
-				*speechResult = -2;
-				uint32_t* result = invoke(candidate);
-				if (*speechResult == 0)
-					return result;
-			}
-		}
-
-		ScopedPlayerSpeechModel speechModel(speaker);
-		return invoke(originalEvent);
-	}
-}
 
 void hooks::Setup()
 {
@@ -132,41 +36,7 @@ void hooks::Setup()
 		reinterpret_cast<void**>(&ResetOriginal)
 	))) throw std::runtime_error("Unable to hook Reset()");
 
-	if (TRAINER_LOG_STATUS("MH_CreateHook PlayerClothingRebuild", MH_CreateHook(
-		reinterpret_cast<void*>(modulebase + 0x2CCB20),
-		&PlayerClothingRebuild,
-		reinterpret_cast<void**>(&PlayerClothingRebuildOriginal)
-	))) throw std::runtime_error("Unable to hook player clothing rebuild");
-
-	if (TRAINER_LOG_STATUS("MH_CreateHook BuildSpeechEvent", MH_CreateHook(
-		reinterpret_cast<void*>(modulebase + 0x1A4AD0),
-		&BuildSpeechEvent,
-		reinterpret_cast<void**>(&BuildSpeechEventOriginal)
-	))) throw std::runtime_error("Unable to hook speech event builder");
-
-	if (TRAINER_LOG_STATUS("MH_CreateHook BuildAmbientSpeechEvent", MH_CreateHook(
-		reinterpret_cast<void*>(modulebase + 0x1A4920),
-		&BuildAmbientSpeechEvent,
-		reinterpret_cast<void**>(&BuildAmbientSpeechEventOriginal)
-	))) throw std::runtime_error("Unable to hook ambient speech event builder");
-
-	if (TRAINER_LOG_STATUS("MH_CreateHook BuildSpatialSpeechEvent", MH_CreateHook(
-		reinterpret_cast<void*>(modulebase + 0x1A4E70),
-		&BuildSpatialSpeechEvent,
-		reinterpret_cast<void**>(&BuildSpatialSpeechEventOriginal)
-	))) throw std::runtime_error("Unable to hook spatial speech event builder");
-
-	if (TRAINER_LOG_STATUS("MH_CreateHook EvaluateActionBranch", MH_CreateHook(
-		reinterpret_cast<void*>(modulebase + 0x1F55F0),
-		&EvaluateActionBranch,
-		reinterpret_cast<void**>(&EvaluateActionBranchOriginal)
-	))) throw std::runtime_error("Unable to hook native player combat input");
-
-	if (TRAINER_LOG_STATUS("MH_CreateHook PlayActionTracks", MH_CreateHook(
-		reinterpret_cast<void*>(modulebase + 0x1F3F80),
-		&PlayActionTracks,
-		reinterpret_cast<void**>(&PlayActionTracksOriginal)
-	))) throw std::runtime_error("Unable to hook Russell sprint tasks");
+	ModelSwap::InstallHooks();
 
 	if (TRAINER_LOG_STATUS("MH_EnableHook", MH_EnableHook(MH_ALL_HOOKS)))
 		throw std::runtime_error("Unable to enable hooks");
@@ -176,15 +46,7 @@ void hooks::Setup()
 void hooks::Destroy() noexcept
 {
 	dllUnloading.store(true, std::memory_order_release);
-	nativeMaleStrikeNode.store(0, std::memory_order_release);
-	nativeMaleStrikeModel.store(0, std::memory_order_release);
-	russellOffenseNode.store(0, std::memory_order_release);
-	russellRushNode.store(0, std::memory_order_release);
-	russellGrappleMovesNode.store(0, std::memory_order_release);
-	russellRushStartNode.store(0, std::memory_order_release);
-	russellSprintNode.store(0, std::memory_order_release);
-	russellSprintSourceNode.store(0, std::memory_order_release);
-	russellOffenseModel.store(0, std::memory_order_release);
+	ModelSwap::ClearHookState();
 	gui::RestoreWindowProcess();
 
 	TRAINER_LOG_STATUS("MH_DisableHook", MH_DisableHook(MH_ALL_HOOKS));
@@ -197,124 +59,6 @@ void hooks::Destroy() noexcept
 	// This bundled MinHook only accepts a specific target in MH_RemoveHook.
 	// MH_Uninitialize releases all disabled hooks after callbacks have drained.
 	TRAINER_LOG_STATUS("MH_Uninitialize", MH_Uninitialize());
-}
-
-uintptr_t __fastcall hooks::EvaluateActionBranch(void* node, void*, uintptr_t controller) noexcept
-{
-	DllCallbackScope callbackScope;
-	const uintptr_t guardedNode = nativeMaleStrikeNode.load(std::memory_order_acquire);
-	const uintptr_t bossNode = russellOffenseNode.load(std::memory_order_acquire);
-	const uintptr_t rushNode = russellRushNode.load(std::memory_order_acquire);
-	const uintptr_t grappleNode = russellGrappleMovesNode.load(std::memory_order_acquire);
-	const uintptr_t evaluatedNode = reinterpret_cast<uintptr_t>(node);
-	const bool maleStrike = guardedNode && guardedNode == evaluatedNode;
-	const bool russellOffense = bossNode && bossNode == evaluatedNode;
-	const bool russellRush = rushNode && rushNode == evaluatedNode;
-	const bool russellGrapple = grappleNode && grappleNode == evaluatedNode;
-	const bool russellAction = russellOffense || russellRush || russellGrapple;
-	if (!dllUnloading.load(std::memory_order_acquire) &&
-		(maleStrike || russellAction) && controller)
-	{
-		const uintptr_t ped = *reinterpret_cast<uintptr_t*>(controller + 0x8);
-		const uint16_t model = russellAction ?
-			russellOffenseModel.load(std::memory_order_acquire) :
-			nativeMaleStrikeModel.load(std::memory_order_acquire);
-		if (ped && ped == *reinterpret_cast<uintptr_t*>(modulebase + 0x81AEA8) &&
-			*reinterpret_cast<uint16_t*>(ped + 0x10E) == model)
-		{
-			const uintptr_t actionComponent = *reinterpret_cast<uintptr_t*>(ped + 0x2E0);
-			if (russellRush)
-			{
-				using GetCombatTargetFn = uintptr_t(__thiscall*)(uintptr_t);
-				const uintptr_t target = reinterpret_cast<GetCombatTargetFn>(
-					modulebase + 0x97100)(ped);
-				// Paired grapple tracks require a ped (entity type 3).
-				if (!target || target == ped ||
-					(*reinterpret_cast<uint8_t*>(target + 0x108) & 7) != 3)
-					return 0;
-			}
-			// CV_Male_A lacks the attack-key condition used by the working NPC
-			// strike trees. These requests come from PlayerAI, respecting game bindings.
-			if (actionComponent)
-			{
-				const uint8_t strike = *reinterpret_cast<uint8_t*>(actionComponent + 0x2C);
-				const uint8_t secondaryStrike = *reinterpret_cast<uint8_t*>(actionComponent + 0x38);
-				const uint8_t grab = *reinterpret_cast<uint8_t*>(actionComponent + 0x44);
-				if (russellGrapple)
-				{
-					// The native chooser tests BostonCrab at 75%, then Powerbomb.
-					// Supply its player choice while preserving all paired-move tasks.
-					*reinterpret_cast<float*>(controller + 0x24) =
-						((strike | secondaryStrike) & 3) ? 0.0f : 1.0f;
-				}
-				else if (russellOffense)
-				{
-					if (grab & 1)
-					{
-						// Boss headbutt can consume an untargeted grab. Require the
-						// game's lock-on input, then enter its native paired rush.
-						if (!(*reinterpret_cast<uint8_t*>(actionComponent + 0x5C) & 3))
-							return 0;
-						using GetCombatTargetFn = uintptr_t(__thiscall*)(uintptr_t);
-						const uintptr_t target = reinterpret_cast<GetCombatTargetFn>(
-							modulebase + 0x97100)(ped);
-						if (!target || target == ped ||
-							(*reinterpret_cast<uint8_t*>(target + 0x108) & 7) != 3)
-							return 0;
-						return russellRushStartNode.load(std::memory_order_acquire);
-					}
-					// These are game combat inputs, respecting the user's bindings.
-					if (!((grab | secondaryStrike) & 1) &&
-						(*reinterpret_cast<float*>(actionComponent + 0x1C) >= 1.05f || !(strike & 1)))
-						return 0;
-				}
-				else if (maleStrike && !(strike & 1))
-					return 0;
-			}
-		}
-	}
-	return EvaluateActionBranchOriginal(node, controller);
-}
-
-void __fastcall hooks::PlayActionTracks(void* actionController, void*, uintptr_t node) noexcept
-{
-	DllCallbackScope callbackScope;
-	const uintptr_t sprintNode = russellSprintNode.load(std::memory_order_acquire);
-	const uintptr_t sourceNode = russellSprintSourceNode.load(std::memory_order_acquire);
-	if (!dllUnloading.load(std::memory_order_acquire) && sprintNode &&
-		node == sprintNode && sourceNode && actionController)
-	{
-		const uintptr_t context = *reinterpret_cast<uintptr_t*>(
-			reinterpret_cast<uintptr_t>(actionController) + 0x18);
-		const uintptr_t ped = context ? *reinterpret_cast<uintptr_t*>(context + 8) : 0;
-		if (ped && ped == *reinterpret_cast<uintptr_t*>(modulebase + 0x81AEA8) &&
-			*reinterpret_cast<uint16_t*>(ped + 0x10E) ==
-				russellOffenseModel.load(std::memory_order_acquire))
-		{
-			auto& count = *reinterpret_cast<uint32_t*>(node + 0x10);
-			auto& tracks = *reinterpret_cast<uintptr_t*>(node + 0x14);
-			const uint32_t sourceCount = *reinterpret_cast<uint32_t*>(sourceNode + 0x10);
-			const auto sourceTracks = *reinterpret_cast<const uintptr_t**>(sourceNode + 0x14);
-			if (count == 5 && sourceCount == 10 && tracks && sourceTracks)
-			{
-				// Keep the boss node's identity and parent paths. The game expands
-				// these descriptors into owned tasks during this call; it does not
-				// retain the temporary pointer array. Keep its speed-restoration task.
-				uintptr_t playerSprintTracks[11];
-				std::memcpy(playerSprintTracks, sourceTracks, 10 * sizeof(uintptr_t));
-				playerSprintTracks[10] = reinterpret_cast<const uintptr_t*>(tracks)[4];
-				const uint32_t oldCount = count;
-				const uintptr_t oldTracks = tracks;
-				count = 11;
-				tracks = reinterpret_cast<uintptr_t>(playerSprintTracks);
-				PlayActionTracksOriginal(actionController, node);
-				tracks = oldTracks;
-				count = oldCount;
-				return;
-			}
-		}
-	}
-	PlayActionTracksOriginal(actionController, node);
 }
 
 long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
@@ -353,7 +97,10 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 
 	// Keep backend input state current even while the menu is hidden.
 	if (gui::setup && isBackBuffer)
+	{
+		ModelSwap::Update();
 		gui::Render();
+	}
 	
 	static const auto returnAddress = _ReturnAddress();
 	const auto result = TRAINER_LOG_STATUS("Original EndScene", EndSceneOriginal(device, device));
@@ -934,72 +681,3 @@ HRESULT __stdcall hooks::Reset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* 
 	return result;
 }
 
-void __fastcall hooks::PlayerClothingRebuild(
-	void* clothingSystem,
-	void*,
-	uintptr_t player) noexcept
-{
-	DllCallbackScope callbackScope;
-
-	// Bully's clothing compositor assumes Jimmy's modular skeleton. Passing a
-	// full NPC model (Zoe, Beatrice, etc.) makes its torso traversal interpret
-	// the 0xFF bone sentinel as a pointer and crash at Bully.exe+2D0FA7.
-	const uintptr_t mainPlayer = *(uintptr_t*)(modulebase + 0x81AEA8);
-	if (player && player == mainPlayer)
-	{
-		// Read the authoritative model ID from the game instead of relying on
-		// DLL-local state. This remains correct after the menu is uninjected and
-		// reinjected while the swapped model stays active.
-		const short modelId = *(short*)(player + 0x10E);
-		if (modelId != 0) // 0 is Jimmy's modular player model
-			return;
-	}
-
-	PlayerClothingRebuildOriginal(clothingSystem, player);
-	if (player && player == unloadRestorePlayer.load(std::memory_order_acquire) &&
-		*reinterpret_cast<uint16_t*>(player + 0x10E) == 0)
-	{
-		unloadClothingRebuilt.store(true, std::memory_order_release);
-		TrainerLog::Write("Unload: Jimmy clothing rebuild returned successfully.");
-	}
-}
-
-uint32_t* __fastcall hooks::BuildSpeechEvent(
-	void* manager, void*, uint32_t* eventData, uint32_t eventId,
-	uint32_t commentId, uintptr_t speaker, uintptr_t callback,
-	uint32_t flags1, uint32_t flags2, uint32_t flags3,
-	uint32_t flags4, uint32_t flags5) noexcept
-{
-	DllCallbackScope callbackScope;
-	return RoutePlayerSpeech(manager, speaker, eventId, [&](uint32_t speechEvent) noexcept {
-		return BuildSpeechEventOriginal(manager, eventData, speechEvent,
-			commentId, speaker, callback, flags1, flags2, flags3, flags4, flags5);
-	});
-}
-
-uint32_t* __fastcall hooks::BuildAmbientSpeechEvent(
-	void* manager, void*, uint32_t* eventData, uintptr_t speaker,
-	uintptr_t target, uint32_t eventContext, uint32_t eventId,
-	uint32_t flags1, uint32_t flags2, uint32_t flags3,
-	uint32_t flags4, uint32_t flags5, uint32_t* position) noexcept
-{
-	DllCallbackScope callbackScope;
-	return RoutePlayerSpeech(manager, speaker, eventId, [&](uint32_t speechEvent) noexcept {
-		return BuildAmbientSpeechEventOriginal(manager, eventData, speaker, target,
-			eventContext, speechEvent, flags1, flags2, flags3, flags4, flags5, position);
-	});
-}
-
-uint32_t* __fastcall hooks::BuildSpatialSpeechEvent(
-	void* manager, void*, uint32_t* eventData, uintptr_t speaker,
-	uint32_t eventId, int32_t commentId, uint32_t flags1, uint32_t flags2,
-	uint32_t flags3, uint32_t flags4, uint32_t flags5,
-	uint32_t flags6, uint32_t* position) noexcept
-{
-	DllCallbackScope callbackScope;
-	return RoutePlayerSpeech(manager, speaker, eventId, [&](uint32_t speechEvent) noexcept {
-		return BuildSpatialSpeechEventOriginal(manager, eventData, speaker,
-			speechEvent, commentId, flags1, flags2, flags3, flags4, flags5, flags6,
-			position);
-	});
-}
