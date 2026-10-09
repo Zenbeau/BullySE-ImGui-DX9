@@ -39,7 +39,8 @@ bool Hook(void* hookAddress, void* functionA, int length)
 		return false;
 
 	DWORD protection;
-	TRAINER_LOG_WIN32("VirtualProtect", VirtualProtect(hookAddress, length, PAGE_EXECUTE_READWRITE, &protection));
+    if (!TRAINER_LOG_WIN32("VirtualProtect", VirtualProtect(hookAddress, length, PAGE_EXECUTE_READWRITE, &protection)))
+        return false;
 
 	memset(hookAddress, 0x90, length);
 
@@ -50,6 +51,8 @@ bool Hook(void* hookAddress, void* functionA, int length)
 
 	DWORD temp;
 	TRAINER_LOG_WIN32("VirtualProtect", VirtualProtect(hookAddress, length, protection, &temp));
+    FlushInstructionCache(GetCurrentProcess(), hookAddress, length);
+    return true;
 }
 
 // Function for restoring bytes back 
@@ -113,6 +116,53 @@ uintptr_t Get_Player_Object()  // player object only (unshared)
 //		jmp [JumpBack17_0]
 //	}
 //}
+
+namespace
+{
+struct PedFlagOverride { uintptr_t player{}; bool original{}; bool changed{}; };
+PedFlagOverride pedFlagOverrides[6];
+constexpr int pedFlagIndices[6] = {2,9,24,30,42,58};
+void RememberPedFlag(uintptr_t player, int slot)
+{
+    auto& state = pedFlagOverrides[slot];
+    if (!state.changed || state.player != player)
+        state = {player, slot == 4 ? Flight::CanDriveCarsPreference() :
+            *(bool*)(player + 0x1314 + pedFlagIndices[slot]*4), true};
+}
+}
+
+void gui::DeactivateAllCheats() noexcept
+{
+	toggle17 = false;
+	toggle0 = false;
+	toggle1_0 = false;
+	toggle1_1 = false;
+	toggle1_2 = false;
+	toggle2 = false;
+	toggle3 = false;
+	toggle4 = false;
+	toggle15 = false;
+	toggle10 = false;
+	toggle11 = false;
+	toggle12 = false;
+	toggle12_0 = false;
+	toggle12_1 = false;
+	toggle12_2 = false;
+	toggle12_3 = false;
+	toggle12_4 = false;
+	toggle13 = false;
+	toggle14 = false;
+	MarkAsNeeded = false;
+	Flight::Deactivate();
+	const uintptr_t player = Get_Player_Object();
+	for (int i=0;i<6;++i)
+	{
+		auto& state = pedFlagOverrides[i];
+		if (state.changed && player && state.player == player)
+			*(bool*)(player + 0x1314 + pedFlagIndices[i]*4) = state.original;
+		state = {};
+	}
+}
 
 /* LEGACY INVULNERABLE: (but npc can still grab me, Jimmy shoves them off immediately)
 _declspec(naked) void TestHookCode17()  // Legacy Invulnerable (melee attacks & projectiles)
@@ -469,278 +519,6 @@ void UndoLocation()
 	}
 }
 
-struct GameVector3
-{
-	float x;
-	float y;
-	float z;
-};
-
-typedef int(__cdecl* _IsCollisionLineClear)(GameVector3* start, GameVector3* end, unsigned int mask);
-typedef float(__cdecl* _FindGroundZ)(float x, float y, float z, bool* foundGround, int includeObjects);
-typedef void(__thiscall* _ForceVehicleExit)(uintptr_t player);
-typedef int(__cdecl* _PlayerDismountBike)(void* scriptState);
-typedef void(__thiscall* _SetEntityPosition)(uintptr_t entity, float x, float y, float z);
-typedef void(__thiscall* _RefreshEntitySpatial)(uintptr_t entity);
-
-static bool bikeEmergencyExitPending = false;
-static bool bikeEmergencyExitDismountRequested = false;
-static uintptr_t bikeEmergencyExitVehicle = 0;
-static GameVector3 bikeEmergencyExitLandingPosition{};
-static DWORD bikeEmergencyExitStartedAt = 0;
-
-bool IsVehicleDescentClear(uintptr_t vehiclePhysics, const GameVector3& start, float downwardStep)
-{
-	if (downwardStep >= 0.0f)
-		return true;
-
-	GameVector3 offsets[5]{
-		{ 0.0f, 0.0f, 0.0f },
-		{ 0.30f, 0.0f, 0.0f },
-		{ -0.30f, 0.0f, 0.0f },
-		{ 0.0f, 0.30f, 0.0f },
-		{ 0.0f, -0.30f, 0.0f }
-	};
-
-	uintptr_t* ignoredEntity = (uintptr_t*)(modulebase + 0x81AE70);
-	const uintptr_t previousIgnoredEntity = *ignoredEntity;
-	*ignoredEntity = vehiclePhysics;
-
-	_IsCollisionLineClear isLineClear = (_IsCollisionLineClear)(modulebase + 0x617D0);
-	bool clear = true;
-	for (const GameVector3& offset : offsets)
-	{
-		GameVector3 rayStart{ start.x + offset.x, start.y + offset.y, start.z + offset.z };
-		GameVector3 rayEnd{ rayStart.x, rayStart.y, rayStart.z + downwardStep };
-		// Ground/static objects only. Forward and upward coordinate movement do
-		// not use collision queries.
-		if (!isLineClear(&rayStart, &rayEnd, 0x09))
-		{
-			clear = false;
-			break;
-		}
-	}
-
-	*ignoredEntity = previousIgnoredEntity;
-	return clear;
-}
-
-bool GetCurrentVehicleMovementData(uintptr_t& vehiclePhysics, float*& coordinates)
-{
-	uintptr_t player = *(uintptr_t*)(modulebase + 0x81AEA8);
-	if (!player)
-		return false;
-
-	// This matches the game's current-vehicle accessor at Bully.exe+0x46970.
-	// +0x278 belongs to the bike controller path and does not resolve cars.
-	if (*(int*)(player + 0x1310) != 0x0D)
-		return false;
-
-	vehiclePhysics = *(uintptr_t*)(player + 0x1554);
-	if (!vehiclePhysics)
-		return false;
-
-	uintptr_t transform = *(uintptr_t*)(vehiclePhysics + 0x14);
-	coordinates = transform ? (float*)(transform + 0x30) : (float*)(vehiclePhysics + 0x4);
-	return true;
-}
-
-bool FindGroundBelow(float x, float y, float startZ, float& groundZ)
-{
-	_FindGroundZ findGroundZ = (_FindGroundZ)(modulebase + 0x636B0);
-
-	// The game's query searches roughly 100 units below its starting height.
-	// Walk downward in overlapping sections so emergency exit also works when
-	// Vehicle Fly has taken the car much higher than a normal vehicle can reach.
-	for (int section = 0; section < 20; ++section)
-	{
-		bool foundGround = false;
-		const float queryZ = startZ + 5.0f - (section * 90.0f);
-		const float result = findGroundZ(x, y, queryZ, &foundGround, 1);
-		if (foundGround)
-		{
-			groundZ = result;
-			return true;
-		}
-	}
-
-	return false;
-}
-
-bool FindVehicleLandingPosition(uintptr_t vehiclePhysics, float* vehicleCoordinates, GameVector3& landingPosition)
-{
-	if (!vehiclePhysics || !vehicleCoordinates)
-		return false;
-
-	uintptr_t transform = *(uintptr_t*)(vehiclePhysics + 0x14);
-	float rightX = 1.0f;
-	float rightY = 0.0f;
-	if (transform)
-	{
-		rightX = *(float*)(transform + 0x00);
-		rightY = *(float*)(transform + 0x04);
-		const float rightLength = std::sqrt(rightX * rightX + rightY * rightY);
-		if (rightLength > 0.001f)
-		{
-			rightX /= rightLength;
-			rightY /= rightLength;
-		}
-	}
-
-	// Prefer either side of the vehicle so the player does not materialize in
-	// the car after it is detached. Fall back to the vehicle center if needed.
-	const GameVector3 candidates[3]{
-		{ vehicleCoordinates[0] + rightX * 3.0f, vehicleCoordinates[1] + rightY * 3.0f, vehicleCoordinates[2] },
-		{ vehicleCoordinates[0] - rightX * 3.0f, vehicleCoordinates[1] - rightY * 3.0f, vehicleCoordinates[2] },
-		{ vehicleCoordinates[0], vehicleCoordinates[1], vehicleCoordinates[2] }
-	};
-
-	for (const GameVector3& candidate : candidates)
-	{
-		float groundZ = 0.0f;
-		if (FindGroundBelow(candidate.x, candidate.y, candidate.z, groundZ))
-		{
-			landingPosition = { candidate.x, candidate.y, groundZ + 0.10f };
-			return true;
-		}
-	}
-
-	return false;
-}
-
-void PlacePlayerAtEmergencyExitPosition(uintptr_t player, const GameVector3& landingPosition)
-{
-	if (!player)
-		return;
-
-	((_SetEntityPosition)(modulebase + 0x1C4E0))(
-		player, landingPosition.x, landingPosition.y, landingPosition.z);
-	*(float*)(player + 0x124) = 0.0f;
-	*(float*)(player + 0x128) = 0.0f;
-	*(float*)(player + 0x12C) = 0.0f;
-
-	// Match the spatial refresh sequence used by the game's own forced-exit
-	// action after repositioning the player on the ground.
-	((_RefreshEntitySpatial)(modulebase + 0x43AA0))(player);
-	((_RefreshEntitySpatial)(modulebase + 0x65760))(player);
-	((_RefreshEntitySpatial)(modulebase + 0x69470))(player);
-}
-
-void PlaceBikeOnGroundForEmergencyExit(uintptr_t vehiclePhysics, float* vehicleCoordinates, float groundZ)
-{
-	if (!vehiclePhysics || !vehicleCoordinates)
-		return;
-
-	// Move the bike with Jimmy still attached so the game's own dismount can
-	// run from a valid grounded state and perform its normal camera cleanup.
-	((_SetEntityPosition)(modulebase + 0x1C4E0))(
-		vehiclePhysics, vehicleCoordinates[0], vehicleCoordinates[1], groundZ + 0.75f);
-	*(float*)(vehiclePhysics + 0x124) = 0.0f;
-	*(float*)(vehiclePhysics + 0x128) = 0.0f;
-	*(float*)(vehiclePhysics + 0x12C) = 0.0f;
-	*(float*)(vehiclePhysics + 0x130) = 0.0f;
-	*(float*)(vehiclePhysics + 0x134) = 0.0f;
-	*(float*)(vehiclePhysics + 0x138) = 0.0f;
-	((_RefreshEntitySpatial)(modulebase + 0x43AA0))(vehiclePhysics);
-	((_RefreshEntitySpatial)(modulebase + 0x65760))(vehiclePhysics);
-	((_RefreshEntitySpatial)(modulebase + 0x69470))(vehiclePhysics);
-}
-
-void ResetBikeEmergencyExit()
-{
-	bikeEmergencyExitPending = false;
-	bikeEmergencyExitDismountRequested = false;
-	bikeEmergencyExitVehicle = 0;
-	bikeEmergencyExitStartedAt = 0;
-}
-
-void ForcePlayerOutOfVehicle(uintptr_t player, uintptr_t vehiclePhysics, float* vehicleCoordinates)
-{
-	if (!player || !vehiclePhysics || !vehicleCoordinates)
-		return;
-
-	GameVector3 landingPosition{};
-	if (!FindVehicleLandingPosition(vehiclePhysics, vehicleCoordinates, landingPosition))
-		return;
-
-	// Bully.exe+0x9A3F0 is the game's immediate car cleanup path. It clears
-	// car occupancy and the player's current-vehicle relationship.
-	((_ForceVehicleExit)(modulebase + 0x9A3F0))(player);
-	PlacePlayerAtEmergencyExitPosition(player, landingPosition);
-}
-
-void HandleEmergencyVehicleExit()
-{
-	if (bikeEmergencyExitPending)
-	{
-		uintptr_t player = *(uintptr_t*)(modulebase + 0x81AEA8);
-		if (!player)
-		{
-			ResetBikeEmergencyExit();
-		}
-		else if (*(uintptr_t*)(player + 0x1554) != bikeEmergencyExitVehicle ||
-			*(int*)(player + 0x1310) != 0x0D)
-		{
-			PlacePlayerAtEmergencyExitPosition(player, bikeEmergencyExitLandingPosition);
-			ResetBikeEmergencyExit();
-			vehicleCameraOrbitActive = false;
-		}
-		else
-		{
-			const DWORD elapsed = GetTickCount() - bikeEmergencyExitStartedAt;
-			if (!bikeEmergencyExitDismountRequested && elapsed >= 250)
-			{
-				((_PlayerDismountBike)(modulebase + 0x1D18C0))(nullptr);
-				bikeEmergencyExitDismountRequested = true;
-			}
-			else if (elapsed > 5000)
-			{
-				// Do not apply car-only cleanup if the native bike dismount was rejected.
-				ResetBikeEmergencyExit();
-			}
-		}
-	}
-
-	if (!forceVehicleExitRequested)
-		return;
-
-	// Consume every click once, including clicks made while the player is not
-	// currently seated in a vehicle.
-	forceVehicleExitRequested = false;
-
-	uintptr_t vehiclePhysics{};
-	float* coordinates{};
-	if (!GetCurrentVehicleMovementData(vehiclePhysics, coordinates))
-		return;
-
-	uintptr_t player = *(uintptr_t*)(modulebase + 0x81AEA8);
-	uintptr_t bikeController = player ? *(uintptr_t*)(player + 0x278) : 0;
-	if (bikeController && *(uintptr_t*)(bikeController + 0x8) == vehiclePhysics)
-	{
-		GameVector3 landingPosition{};
-		if (!FindVehicleLandingPosition(vehiclePhysics, coordinates, landingPosition))
-			return;
-
-		float vehicleGroundZ = 0.0f;
-		if (!FindGroundBelow(coordinates[0], coordinates[1], coordinates[2], vehicleGroundZ))
-			return;
-
-		// The script-native registration table maps PlayerDismountBike to
-		// Bully.exe+0x1D18C0. First ground the bike with Jimmy still attached,
-		// then let that bike-specific path release its rider and camera state.
-		bikeEmergencyExitPending = true;
-		bikeEmergencyExitDismountRequested = false;
-		bikeEmergencyExitVehicle = vehiclePhysics;
-		bikeEmergencyExitLandingPosition = landingPosition;
-		bikeEmergencyExitStartedAt = GetTickCount();
-		vehicleLandingRequested = true;
-		PlaceBikeOnGroundForEmergencyExit(vehiclePhysics, coordinates, vehicleGroundZ);
-		return;
-	}
-
-	ForcePlayerOutOfVehicle(player, vehiclePhysics, coordinates);
-}
-
 void UpdateCustomFpsLimit()
 {
 	const std::uint64_t gameFrameCounter = *(std::uint64_t*)(modulebase + 0x7CBC50);
@@ -801,162 +579,6 @@ void RestoreCustomFpsLimit()
 
 	*(int*)(modulebase + 0x7CBC48) = originalRuntimeFpsLimit;
 	originalFpsLimitCaptured = false;
-}
-
-void Vehicle_Speed()
-{
-	if (bikeEmergencyExitPending)
-		return;
-
-	float currentSpeed = vehicleSpeed;
-
-	if (GetAsyncKeyState('T'))  // Speed up
-	{
-		currentSpeed = vehicleSpeed * 2.0f;
-	}
-	else if (GetAsyncKeyState('G'))  // Slow down
-	{
-		currentSpeed = vehicleSpeed * 0.5f;
-	}
-
-	const bool settlingOnGround = vehicleLandingRequested && (GetAsyncKeyState(VK_CAPITAL) & 0x8000);
-	if ((GetAsyncKeyState(VK_LSHIFT) & 0x8000) && viewAngles2 && !settlingOnGround)  // Forwards
-	{
-		uintptr_t vehiclePhysics{};
-		float* coordinates{};
-		if (GetCurrentVehicleMovementData(vehiclePhysics, coordinates))
-		{
-			float VectorX = *(float*)(uintptr_t)(viewAngles2 + 0xCC + 0x4);
-			float VectorY = *(float*)(uintptr_t)(viewAngles2 + 0xCC + 0x8);
-			coordinates[0] += currentSpeed * -VectorX;
-			coordinates[1] += currentSpeed * -VectorY;
-		}
-	}
-}
-
-void Vehicle_Fly()
-{
-	if (bikeEmergencyExitPending)
-	{
-		// Let the grounded bike use normal gravity and collision until its native
-		// dismount has finished.
-		vehicleLandingRequested = true;
-		return;
-	}
-
-	float currentSpeed = vehicleSpeed;
-	vehicleLandingRequested = false;
-
-	if (GetAsyncKeyState('T'))  // Speed up
-	{
-		currentSpeed = vehicleSpeed * 5.0f;
-	}
-	else if (GetAsyncKeyState('G'))  // Slow down
-	{
-		currentSpeed = vehicleSpeed * 0.25f;
-	}
-
-	float verticalMovement = 0.0f;
-	if (GetAsyncKeyState(VK_SPACE) & 0x8000)  // Upwards
-		verticalMovement = currentSpeed;
-	else if (GetAsyncKeyState(VK_CAPITAL) & 0x8000)  // Downwards
-		verticalMovement = -currentSpeed;
-
-	uintptr_t vehiclePhysics{};
-	float* coordinates{};
-	if (!GetCurrentVehicleMovementData(vehiclePhysics, coordinates))
-		return;
-
-	if (verticalMovement != 0.0f)
-	{
-		if (verticalMovement > 0.0f)
-		{
-			coordinates[2] += verticalMovement;
-		}
-		else
-		{
-			GameVector3 start{ coordinates[0], coordinates[1], coordinates[2] };
-			if (IsVehicleDescentClear(vehiclePhysics, start, verticalMovement))
-			{
-				coordinates[2] += verticalMovement;
-			}
-			else
-			{
-				// Once the wider downward probe reaches ground, stop forward writes and
-				// let the game's normal collision response settle the bike for exit.
-				vehicleLandingRequested = true;
-				return;
-			}
-		}
-	}
-
-	// +0x12C is the shared CPhysical Z velocity used by the game's integrator.
-	// The old +0x1704/+0x1710 writes are player/bike-controller-specific and are
-	// not safe fields to write on the generic car object returned by +0x1554.
-	*(float*)(vehiclePhysics + 0x12C) = 0.0f;
-
-	// Angular velocity lives at +0x130/+0x134/+0x138. Suppress it only when
-	// there is no ground close beneath the vehicle, preserving normal turning,
-	// suspension, slopes, and collision response while driving on the ground.
-	GameVector3 airborneProbe{ coordinates[0], coordinates[1], coordinates[2] };
-	if (IsVehicleDescentClear(vehiclePhysics, airborneProbe, -2.0f))
-	{
-		*(float*)(vehiclePhysics + 0x130) = 0.0f;
-		*(float*)(vehiclePhysics + 0x134) = 0.0f;
-		*(float*)(vehiclePhysics + 0x138) = 0.0f;
-	}
-}
-
-typedef void(__thiscall* _VehicleCameraDirection)(uintptr_t camera);
-typedef void(__thiscall* _VehicleCameraBaseDirection)(uintptr_t camera, float* direction);
-typedef float(__cdecl* _GetGameInputValue)(int action, int controller);
-
-void __fastcall UpdateVehicleCameraOrbit(uintptr_t camera)
-{
-	((_VehicleCameraDirection)VehicleCameraDirectionOriginal)(camera);
-
-	if (!toggle5 && !toggle16)
-	{
-		vehicleCameraOrbitActive = false;
-		return;
-	}
-
-	float baseDirection[3]{};
-	((_VehicleCameraBaseDirection)VehicleCameraBaseDirection)(camera, baseDirection);
-
-	float* cameraDirection = (float*)(camera + 0x10);
-	if (!vehicleCameraOrbitActive)
-	{
-		const float dot = baseDirection[0] * cameraDirection[0] + baseDirection[1] * cameraDirection[1];
-		const float cross = baseDirection[0] * cameraDirection[1] - baseDirection[1] * cameraDirection[0];
-		vehicleCameraYaw = std::atan2(cross, dot);
-		vehicleCameraOrbitActive = true;
-	}
-
-	const float horizontalInput = ((_GetGameInputValue)GetGameInputValue)(0x12, 0);
-	if (std::fabs(horizontalInput) > 0.001f)
-	{
-		vehicleCameraYaw += horizontalInput * 0.08f;
-		if (vehicleCameraYaw > 3.14159265f)
-			vehicleCameraYaw -= 6.28318531f;
-		else if (vehicleCameraYaw < -3.14159265f)
-			vehicleCameraYaw += 6.28318531f;
-	}
-
-	const float cosine = std::cos(vehicleCameraYaw);
-	const float sine = std::sin(vehicleCameraYaw);
-	cameraDirection[0] = baseDirection[0] * cosine - baseDirection[1] * sine;
-	cameraDirection[1] = baseDirection[0] * sine + baseDirection[1] * cosine;
-	cameraDirection[2] = baseDirection[2];
-}
-
-_declspec(naked) void VehicleCameraDirectionHook()
-{
-	__asm
-	{
-		call UpdateVehicleCameraOrbit
-		jmp[JumpBackVehicleCamera]
-	}
 }
 
 void Refill_Health()
@@ -1076,303 +698,6 @@ void AddMoney250()
 //	}
 //}
 
-_declspec(naked) void TestHookCode7_0()  // View Angles
-{
-	__asm
-	{
-	newmem:
-		mov[viewAngles2], esi
-		cmp byte ptr [toggle7],0x1
-		je view1
-		cmp byte ptr[toggle15], 0x1
-		je view1
-		cmp byte ptr[toggle5], 0x1
-		je view1
-		jmp code
-
-	view1:	
-		push eax
-		lea eax,[esi+0xCC]
-		mov [viewAngles],eax
-		pop eax
-
-	code:
-		fld dword ptr [esi+0xCC]
-		jmp[JumpBack7_0]
-	}
-}
-
-//_declspec(naked) void TestHookCode7_1()  // Player Velocity
-//{
-//	__asm
-//	{
-//	newmem:
-//		cmp byte ptr [toggle7],0x0
-//		je code
-//		push ebx
-//		mov ebx,[modulebase]
-//		cmp esi,[ebx+0x81AEA8]
-//		pop ebx
-//		jne code
-//		push eax
-//		lea eax,[esi+0x124]
-//		mov [pVelocity],eax
-//		pop eax
-//
-//	code:
-//		fstp dword ptr [esi+0x12C]
-//		jmp[JumpBack7_1]
-//	}
-//}
-
-// Fly/Super Run
-bool IsPlayerFlySuppressed() noexcept
-{
-	// ConditionIsNISorCutsceneRunning_Evaluate (+1FD420) checks these states.
-	// CutsceneManager_IsRunning (+1BB380) reads the first byte directly.
-	if (*reinterpret_cast<const uint8_t*>(modulebase + 0x8FB340) != 0 ||
-		*reinterpret_cast<const uint8_t*>(modulebase + 0x1CC5BE4) != 0)
-		return true;
-
-	const uintptr_t player = *reinterpret_cast<const uintptr_t*>(modulebase + 0x81AEA8);
-	const uintptr_t actions = player ? *reinterpret_cast<const uintptr_t*>(player + 0x2E0) : 0;
-	// Use the same native lock-on request as greet/taunt, respecting input bindings.
-	// No target is required: holding lock-on alone pauses fly movement.
-	return actions && (*reinterpret_cast<const uint8_t*>(actions + 0x5C) & 3) != 0;
-}
-
-void Player_Speed()
-{
-	currentPlayerVerticalVelocity = 0.0f;
-	currentPlayerForwardVelocityX = 0.0f;
-	currentPlayerForwardVelocityY = 0.0f;
-	playerForwardVelocityActive = false;
-	if (IsPlayerFlySuppressed())
-		return;
-
-	float currentSpeed = playerSpeed;
-
-	if (GetAsyncKeyState('T') & 0x8000)  // Speed up
-	{
-		currentSpeed = playerSpeed * 2.0f;
-	}
-	else if (GetAsyncKeyState('G') & 0x8000)  // Slow down
-	{
-		currentSpeed = playerSpeed / 2.0f;
-	}
-
-	currentPlayerVerticalVelocity = 0.0f;
-	if (GetAsyncKeyState(VK_SPACE) & 0x8000)  // Upwards
-	{
-		currentPlayerVerticalVelocity = currentSpeed;
-	}
-	else if (GetAsyncKeyState(VK_CAPITAL) & 0x8000)  // Downwards
-	{
-		currentPlayerVerticalVelocity = -currentSpeed;
-	}
-
-	playerForwardVelocityActive = false;
-	if ((GetAsyncKeyState(VK_LSHIFT) & 0x8000) && viewAngles2)  // Forwards
-	{
-		float VectorX = *(float*)(viewAngles2 + 0xCC + 0x4);
-		float VectorY = *(float*)(viewAngles2 + 0xCC + 0x8);
-		currentPlayerForwardVelocityX = currentSpeed * (VectorX * -1.0f);
-		currentPlayerForwardVelocityY = currentSpeed * (VectorY * -1.0f);
-		playerForwardVelocityActive = true;
-	}
-
-}
-
-void __fastcall ApplyFlyPhysicsVelocity(uintptr_t entity)
-{
-	if (!entity)
-		return;
-
-	uintptr_t player = *(uintptr_t*)(modulebase + 0x81AEA8);
-	if (!player)
-		return;
-
-	if (entity == player)
-	{
-		if (toggle7 && !IsPlayerFlySuppressed())
-		{
-			const float vertical = currentPlayerVerticalVelocity;
-			*(float*)(entity + 0x12C) = vertical;
-			*(float*)(entity + 0x1704) = vertical;
-			*(float*)(entity + 0x1710) = vertical;
-
-			if (playerForwardVelocityActive)
-			{
-				*(float*)(entity + 0x124) = currentPlayerForwardVelocityX;
-				*(float*)(entity + 0x128) = currentPlayerForwardVelocityY;
-				*(float*)(entity + 0x1708) = currentPlayerForwardVelocityX;
-				*(float*)(entity + 0x170C) = currentPlayerForwardVelocityY;
-			}
-		}
-		else if (toggle15)
-		{
-			*(float*)(entity + 0x12C) = 0.0f;
-			*(float*)(entity + 0x1704) = 0.0f;
-			*(float*)(entity + 0x1710) = 0.0f;
-		}
-	}
-}
-
-_declspec(naked) void FlyPhysicsVelocityHook()
-{
-	__asm
-	{
-		pushad
-		mov ecx, esi
-		call ApplyFlyPhysicsVelocity
-		popad
-		test byte ptr[esi + 0x1BD], 0x1
-		jmp[JumpBack7_2]
-	}
-}
-
-_declspec(naked) void FinalVerticalFlyVelocityHook()
-{
-	__asm
-	{
-		cmp byte ptr[toggle7], 0x1
-		jne CheckNoClipVertical
-		pushad
-		call IsPlayerFlySuppressed
-		test al, al
-		popad
-		jnz CheckNoClipVertical
-		push ebx
-		mov ebx, [modulebase]
-		cmp esi, [ebx + 0x81AEA8]
-		pop ebx
-		je ApplyFinalPlayerVertical
-		jmp CheckNoClipVertical
-
-	CheckNoClipVertical:
-		cmp byte ptr[toggle15], 0x1
-		jne OriginalFinalVerticalLoad
-		push ebx
-		mov ebx, [modulebase]
-		cmp esi, [ebx + 0x81AEA8]
-		pop ebx
-		je ApplyFinalZeroVertical
-
-	ApplyFinalPlayerVertical:
-		fld dword ptr[currentPlayerVerticalVelocity]
-		fst dword ptr[esi + 0x12C]
-		fstp dword ptr[esi + 0x1704]
-		jmp OriginalFinalVerticalLoad
-
-	ApplyFinalZeroVertical:
-		fldz
-		fst dword ptr[esi + 0x12C]
-		fstp dword ptr[esi + 0x1704]
-
-	OriginalFinalVerticalLoad:
-		fld dword ptr[esi + 0x1704]
-		jmp[JumpBackFlyVertical]
-	}
-}
-
-_declspec(naked) void VehicleGravityHook()
-{
-	__asm
-	{
-		cmp byte ptr[toggle16], 0x1
-		jne OriginalVehicleGravityCode
-		cmp byte ptr[vehicleLandingRequested], 0x1
-		je OriginalVehicleGravityCode
-
-		push eax
-		mov eax, [modulebase]
-		mov eax, [eax + 0x81AEA8]
-		test eax, eax
-		jz VehicleGravityMismatch
-		cmp dword ptr[eax + 0x1310], 0x0D
-		jne VehicleGravityMismatch
-		mov eax, [eax + 0x1554]
-		cmp esi, eax
-		jne VehicleGravityMismatch
-
-		// This runs immediately after the vehicle calculates gravity and before
-		// its velocity is integrated into the transform.
-		mov dword ptr[esi + 0x12C], 0x00000000
-
-	VehicleGravityMismatch:
-		pop eax
-
-	OriginalVehicleGravityCode:
-		fld dword ptr[esi + 0x154]
-		jmp[JumpBackVehicleGravity]
-	}
-}
-
-_declspec(naked) void TestHookCode7_2()  // Fly, Super Run
-{
-	__asm
-	{
-	newmem:
-		cmp byte ptr[toggle15], 0x1
-		je NopToFloat
-		cmp byte ptr[toggle7], 0x1
-		je FreezePlayerZ
-		cmp byte ptr[toggle16], 0x1
-		je CheckCurrentVehicle
-
-		//push ebx
-		//lea ebx,[eax+0x0]
-		//mov [pCoords1],ebx  // injection copy
-		//pop ebx
-		jmp code
-
-	FreezePlayerZ:
-		push ebx
-		mov ebx, [modulebase]
-		cmp esi, [ebx + 0x81AEA8]
-		pop ebx
-		je SkipZWrite
-		jmp code
-
-	CheckCurrentVehicle:
-		cmp byte ptr[vehicleLandingRequested], 0x1
-		je code
-		push ebx
-		mov ebx, [modulebase]
-		mov ebx, [ebx + 0x81AEA8]
-		test ebx, ebx
-		jz VehicleMismatch
-		cmp dword ptr[ebx + 0x1310], 0x0D
-		jne VehicleMismatch
-		mov ebx, [ebx + 0x1554]
-		cmp esi, ebx
-		jne VehicleMismatch
-		pop ebx
-		jmp SkipZWrite
-	VehicleMismatch:
-		pop ebx
-		jmp code
-
-	NopToFloat:
-		push ebx
-		mov ebx, [modulebase]
-		cmp esi, [ebx + 0x81AEA8]
-		pop ebx
-		jne code
-	SkipZWrite:
-		fstp st(0)  // discard the calculated Z while keeping the x87 stack balanced
-		pop edi
-		pop esi
-		jmp[JumpBack7_2]
-	
-	code:
-		fstp dword ptr [eax+0x08]
-		pop edi
-		pop esi
-		jmp[JumpBack7_2]
-	}
-}
-
 _declspec(naked) void TestHookCode15()  // No-Clip
 {
 	__asm
@@ -1380,6 +705,8 @@ _declspec(naked) void TestHookCode15()  // No-Clip
 	newmem:
 		cmp byte ptr[toggle15], 0x0
 		je code
+		cmp byte ptr[gui::open], 0x0
+		jne code
 		
 		push ebx
 		mov ebx,[modulebase]
@@ -1841,15 +1168,28 @@ _declspec(naked) void TestHookCode14()  // No HUD
 	}
 }
 
+bool __cdecl ShouldBlockGameInput() noexcept
+{
+    // Paused unload may wait for physics/clothing cleanup. Never block the
+    // native input needed to leave the pause menu while that cleanup waits.
+    return !dllUnloading.load(std::memory_order_acquire) &&
+        (gui::open || gui::controllerToggleHeld);
+}
+
 _declspec(naked) void TestHookCode9()  // Free Mouse Cursor (game keyboard/mouse/controller input blocked)
 {
 	__asm
 	{
 	newmem:
-		cmp byte ptr[gui::open], 0x0
-		jne blockInput
-		cmp byte ptr[gui::controllerToggleHeld], 0x0
-		je code
+        push eax
+        push ecx
+        push edx
+        call ShouldBlockGameInput
+        test al, al
+        pop edx
+        pop ecx
+        pop eax
+        je code
 	blockInput:
 		// Clear current/previous input snapshots and gamepad edge masks.
 		// Returning without this keeps the last held game buttons active.
@@ -2918,38 +2258,8 @@ void gui::Setup()
 	//JumpBack6 = module_address6 + 7;
 	//Hook((void*)module_address6, (void*)TestHookCode6, 7);
 
-	//  Fly, Super Run hooks  //
-	// View Angles hook
-	DWORD module_address7_0 = modulebase + 0x101B6F;
-	JumpBack7_0 = module_address7_0 + 6;
-	TRAINER_LOG_BOOL("Hook TestHookCode7_0", Hook((void*)module_address7_0, (void*)TestHookCode7_0, 6));
-	// Player Velocity hook
-	/*DWORD module_address7_1 = modulebase + 0x69B34;
-	JumpBack7_1 = module_address7_1 + 6;
-	Hook((void*)module_address7_1, (void*)TestHookCode7_1, 6);*/
-	// Override fly velocity after the entity calculates gravity/motion, then let
-	// the game's original collision-aware XYZ integration run.
-	DWORD module_address7_2 = modulebase + 0x7D7DF;
-	JumpBack7_2 = module_address7_2 + 7;
-	TRAINER_LOG_BOOL("Hook FlyPhysicsVelocityHook", Hook((void*)module_address7_2, (void*)FlyPhysicsVelocityHook, 7));
-	DWORD finalVerticalVelocityAddress = modulebase + 0x7DA45;
-	JumpBackFlyVertical = finalVerticalVelocityAddress + 6;
-	TRAINER_LOG_BOOL("Hook FinalVerticalFlyVelocityHook", Hook((void*)finalVerticalVelocityAddress, (void*)FinalVerticalFlyVelocityHook, 6));
-	// Neutralize gravity in the vehicle's own physics integrator. Forward/up/down
-	// movement is coordinate-based and applied after a collision-line test.
-	DWORD vehicleGravityAddress = modulebase + 0x698E2;
-	JumpBackVehicleGravity = vehicleGravityAddress + 6;
-	TRAINER_LOG_BOOL("Hook VehicleGravityHook", Hook((void*)vehicleGravityAddress, (void*)VehicleGravityHook, 6));
+	Flight::InstallInlineHooks();
 
-	// Replace the vehicle camera's digital left/right selection with a
-	// proportional, persistent 360-degree orbit while vehicle cheats are active.
-	DWORD vehicleCameraDirectionAddress = modulebase + 0x10AEDE;
-	VehicleCameraDirectionOriginal = modulebase + 0x10A790;
-	VehicleCameraBaseDirection = modulebase + 0x10A400;
-	GetGameInputValue = modulebase + 0x338840;
-	JumpBackVehicleCamera = vehicleCameraDirectionAddress + 5;
-	TRAINER_LOG_BOOL("Hook VehicleCameraDirectionHook", Hook((void*)vehicleCameraDirectionAddress, (void*)VehicleCameraDirectionHook, 5));
-		
 	// No-Clip hook
 	DWORD module_address15 = modulebase + 0x2D6FB8;
 	JumpBack15 = module_address15 + 6;
@@ -3240,6 +2550,17 @@ void gui::CenterCursorInGameWindow() noexcept
 
 bool gui::PrepareUnloadOnGameThread() noexcept
 {
+	static bool flightCleanupRequested = false;
+	if (!flightCleanupRequested)
+	{
+        // Release menu capture before waiting for any simulation callbacks.
+        open = false;
+        controllerToggleHeld = false;
+        ReleaseCursorClip();
+        DeactivateAllCheats();
+        flightCleanupRequested = true;
+	}
+	if (!Flight::CleanupComplete()) return false;
 	return ModelSwap::PrepareUnloadOnGameThread();
 }
 
@@ -3301,24 +2622,7 @@ void gui::Destroy() noexcept
 	//DWORD module_address6 = modulebase + 0x141E27;
 	//setmemory_back((void*)module_address6, (BYTE*)"\x8B\x04\x85\x60\x00\xCF\x00", 7);
 
-		//  Fly, Super Run //
-	// View Angles restore
-	DWORD module_address7_0 = modulebase + 0x101B6F;
-	setmemory_back((void*)module_address7_0, (BYTE*)"\xD9\x86\xCC\x00\x00\x00", 6);
-	// Player Velocity restore
-	/*DWORD module_address7_1 = modulebase + 0x69B34;
-	setmemory_back((void*)module_address7_1, (BYTE*)"\xD9\x9E\x2C\x01\x00\x00", 6);*/
-	// Fly physics velocity restore
-	DWORD module_address7_2 = modulebase + 0x7D7DF;
-	setmemory_back((void*)module_address7_2, (BYTE*)"\xF6\x86\xBD\x01\x00\x00\x01", 7);
-	DWORD finalVerticalVelocityAddress = modulebase + 0x7DA45;
-	setmemory_back((void*)finalVerticalVelocityAddress, (BYTE*)"\xD9\x86\x04\x17\x00\x00", 6);
-	DWORD vehicleGravityAddress = modulebase + 0x698E2;
-	setmemory_back((void*)vehicleGravityAddress, (BYTE*)"\xD9\x86\x54\x01\x00\x00", 6);
-
-	// Vehicle camera direction update restore
-	DWORD vehicleCameraDirectionAddress = modulebase + 0x10AEDE;
-	setmemory_back((void*)vehicleCameraDirectionAddress, (BYTE*)"\xE8\xAD\xF8\xFF\xFF", 5);
+	Flight::RestoreInlineHooks();
 
 	// No-Clip restore
 	DWORD module_address15 = modulebase + 0x2D6FB8;
@@ -3491,6 +2795,7 @@ void gui::Render() noexcept
 	else
 		io.ConfigFlags &= ~navigationFlags;
 	ImGui::NewFrame();
+	Flight::CaptureControllerInput();
 	// Use the backend's XInput state instead of introducing a second controller poller.
 	static bool controllerChordLatched = false;
 	const bool hasController = (io.BackendFlags & ImGuiBackendFlags_HasGamepad) != 0;
@@ -4029,52 +3334,36 @@ void gui::Render() noexcept
 					
 					ImGui::NewLine();
 
-					if (ImGui::Checkbox("Vehicle Speed", &toggle5))
-					{
-						PlayToggleSound(toggle5);
-					}
+					if (ImGui::Checkbox("Vehicle Speed", &toggle5)) PlayToggleSound(toggle5);
 					ImGui::SameLine();
-					HelpMarker("Controls: \nForward - Shift\nUpward - Spacebar\nDownward - Caps Lock\nSpeed up - T\nSlow down - G\n\nRecommend using this with 'Vehicle Fly' to float in air.");
+					HelpMarker("Horizontal movement. Enable Vehicle Fly separately to float and move vertically.\n\nKeyboard:\nhold Left Shift and control direction with mouse\nT - Speed up\nG - Slow down\n\nController:\nhold A and control direction with left stick");
 					align_text("Numpad 6", ImGui::GetContentRegionAvail().x);
-
-					if (toggle5)
-					{
-						ImGui::Text("Vehicle Speed Modifier");
-						ImGui::SameLine();
-						ImGui::SetNextItemWidth(400.0f * scale);
-						ImGui::SliderFloat("##VehicleSpeedSlider", &vehicleSpeed, 0.05f, 3.0f, "%.2f");
-					}
-
-					if (ImGui::Checkbox("Vehicle Fly", &toggle16))
-					{
-						PlayToggleSound(toggle16);
-					}
+					if (ImGui::Checkbox("Vehicle Fly", &toggle16)) PlayToggleSound(toggle16);
 					ImGui::SameLine();
-					HelpMarker("Will allow your vehicle to float in air. Recommend using this with 'Vehicle Speed'");
-
+					HelpMarker("Float and move vertically. Enable Vehicle Speed separately for horizontal movement.\n\nKeyboard:\nSpacebar - Upwards\nCaps Lock - Downwards\nT - Speed up\nG - Slow down\n\nController:\nB - Upwards\nD-pad down - Downwards");
+					ImGui::Text("Vehicle Speed Modifier");
+					ImGui::SameLine();
+					ImGui::SetNextItemWidth(400.0f * scale);
+					ImGui::SliderFloat("##VehicleSpeedSlider", &vehicleSpeed, 0.05f, 2.0f, "%.2f");
 					if (ImGui::Button("Emergency Exit Vehicle"))
 					{
 						forceVehicleExitRequested = true;
-
 						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 					}
-
-					if (ImGui::Checkbox("Player Fly/Super Run", &toggle7))
-					{
-						PlayToggleSound(toggle7);
-					}
+                    ImGui::SameLine();
+                    HelpMarker("With Vehicle Speed or Vehicle Fly enabled, car-entry permission is managed automatically; no CanDriveCars flag change is needed. Press Grapple/Interact/Dismount button (controller: Y/Triangle) to emergency exit. With both disabled, player will dismount normally.");
+					ImGui::NewLine();
+					if (ImGui::Checkbox("Player Speed", &toggle7)) PlayToggleSound(toggle7);
 					ImGui::SameLine();
-					HelpMarker("Controls: \nForward - Shift\nUpward - Spacebar\nDownward - Caps Lock\nSpeed up - T\nSlow down - G");
+					HelpMarker("Horizontal movement. Enable Player Fly separately to float and move vertically.\n\nKeyboard:\nhold Left Shift and control direction with mouse\nT - Speed up\nG - Slow down\n\nController:\nhold A and control direction with left stick");
 					align_text("Numpad 8", ImGui::GetContentRegionAvail().x);
-
-					if (toggle7)
-					{
-						ImGui::Text("Player Speed Modifier");
-						ImGui::SameLine();
-						ImGui::SetNextItemWidth(400.0f * scale);
-						ImGui::SliderFloat("##PlayerSpeedSlider", &playerSpeed, 0.05f, 3.0f, "%.2f");
-
-					}
+					if (ImGui::Checkbox("Player Fly", &playerFlyEnabled)) PlayToggleSound(playerFlyEnabled);
+					ImGui::SameLine();
+					HelpMarker("Float and move vertically. Enable Player Speed separately for horizontal movement.\n\nKeyboard:\nSpacebar - Upwards\nCaps Lock - Downwards\nT - Speed up\nG - Slow down\n\nController:\nB - Upwards\nD-pad down - Downwards");
+					ImGui::Text("Player Speed Modifier");
+					ImGui::SameLine();
+					ImGui::SetNextItemWidth(400.0f * scale);
+					ImGui::SliderFloat("##PlayerSpeedSlider", &playerSpeed, 0.05f, 2.0f, "%.2f");
 
 					if (ImGui::Checkbox("Player No-Clip", &toggle15))
 					{
@@ -4343,6 +3632,7 @@ void gui::Render() noexcept
 							PedFlag2 = *(bool*)flagAddr2;
 							if (ImGui::Checkbox("IsCrouching", &PedFlag2))
 							{
+								RememberPedFlag(playerObj, 0);
 								*(bool*)flagAddr2 = PedFlag2;
 
 								PlayToggleSound(PedFlag2);
@@ -4352,6 +3642,7 @@ void gui::Render() noexcept
 							PedFlag9 = *(bool*)flagAddr9;
 							if (ImGui::Checkbox("FadeOut", &PedFlag9))
 							{
+								RememberPedFlag(playerObj, 1);
 								*(bool*)flagAddr9 = PedFlag9;
 
 								PlayToggleSound(PedFlag9);
@@ -4361,6 +3652,7 @@ void gui::Render() noexcept
 							PedFlag24 = *(bool*)flagAddr24;
 							if (ImGui::Checkbox("UnlimitedAmmo", &PedFlag24))
 							{
+								RememberPedFlag(playerObj, 2);
 								*(bool*)flagAddr24 = PedFlag24;
 
 								PlayToggleSound(PedFlag24);
@@ -4370,16 +3662,18 @@ void gui::Render() noexcept
 							PedFlag30 = *(bool*)flagAddr30;
 							if (ImGui::Checkbox("Undamageable", &PedFlag30))
 							{
+								RememberPedFlag(playerObj, 3);
 								*(bool*)flagAddr30 = PedFlag30;
 
 								PlayToggleSound(PedFlag30);
 							}
 							
 							uintptr_t flagAddr42 = playerObj + 0x1314 + 42 * 4;
-							PedFlag42 = *(bool*)flagAddr42;
+							PedFlag42 = Flight::CanDriveCarsPreference();
 							if (ImGui::Checkbox("CanDriveCars", &PedFlag42))
 							{
-								*(bool*)flagAddr42 = PedFlag42;
+								RememberPedFlag(playerObj, 4);
+								Flight::SetCanDriveCarsPreference(PedFlag42);
 
 								PlayToggleSound(PedFlag42);
 							}
@@ -4388,6 +3682,7 @@ void gui::Render() noexcept
 							PedFlag58 = *(bool*)flagAddr58;
 							if (ImGui::Checkbox("Immortal", &PedFlag58))
 							{
+								RememberPedFlag(playerObj, 5);
 								*(bool*)flagAddr58 = PedFlag58;
 
 								PlayToggleSound(PedFlag58);
@@ -4404,6 +3699,20 @@ void gui::Render() noexcept
 
 				if (ImGui::BeginTabItem("Misc"))
 				{
+					if (ImGui::Button("Deactivate all cheats"))
+					{
+						DeactivateAllCheats();
+						PlayToggleSound(false);
+					}
+					bool hotkeysDisabled = disableAllHotkeys.load();
+					if (ImGui::Checkbox("Disable all hotkeys", &hotkeysDisabled))
+					{
+						disableAllHotkeys.store(hotkeysDisabled);
+						PlayToggleSound(hotkeysDisabled);
+					}
+					ImGui::SameLine();
+                    HelpMarker("Blocks cheat toggle and action shortcuts. Enabled cheats remain active, including movement controls. Menu toggle and unload remain available.");
+                    ImGui::NewLine();
 					if (ImGui::Checkbox("Classroom Cheats", &toggle12))
 					{
 						PlayToggleSound(toggle12);

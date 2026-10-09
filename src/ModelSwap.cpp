@@ -2579,7 +2579,7 @@ void __fastcall hooks::IntegratePedMotion(uintptr_t ped, void*) noexcept
 {
 	DllCallbackScope callbackScope;
 	ApplyRatLocomotionRootMotion(ped);
-	IntegratePedMotionOriginal(ped);
+	Flight::IntegratePlayerMotion(ped, IntegratePedMotionOriginal);
 }
 
 uint32_t __fastcall hooks::InitializeHeldWeapon(uintptr_t task, void*, uintptr_t controller) noexcept

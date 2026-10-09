@@ -37,6 +37,7 @@ void hooks::Setup()
 	))) throw std::runtime_error("Unable to hook Reset()");
 
 	ModelSwap::InstallHooks();
+	if (!Flight::InstallNativeHooks()) throw std::runtime_error("Unable to hook flight physics");
 
 	if (TRAINER_LOG_STATUS("MH_EnableHook", MH_EnableHook(MH_ALL_HOOKS)))
 		throw std::runtime_error("Unable to enable hooks");
@@ -59,6 +60,11 @@ void hooks::Destroy() noexcept
 	// This bundled MinHook only accepts a specific target in MH_RemoveHook.
 	// MH_Uninitialize releases all disabled hooks after callbacks have drained.
 	TRAINER_LOG_STATUS("MH_Uninitialize", MH_Uninitialize());
+}
+
+static bool TrainerHotkeyDown(int key)
+{
+    return !disableAllHotkeys.load() && (GetAsyncKeyState(key) & 0x8000) != 0;
 }
 
 long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
@@ -150,9 +156,9 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 	}
 
 	// Hotkeys - while Alt key not held down //
-	if (!(GetAsyncKeyState(VK_MENU) & 0x8000))
+	if (!(TrainerHotkeyDown(VK_MENU)))
 	{
-		if (GetAsyncKeyState(VK_NUMPAD0) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD0)) {
 			if (!num0Last) {
 				toggle0 = !toggle0;  // Godmode
 				PlayToggleSound(toggle0);
@@ -163,7 +169,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			num0Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD1) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD1)) {
 			if (!num1Last) {
 				toggle1_0 = !toggle1_0;  // Super Damage
 				PlayToggleSound(toggle1_0);
@@ -174,7 +180,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			num1Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD2) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD2)) {
 			if (!num2Last) {
 				toggle1_1 = !toggle1_1;  // Ultra Damage
 				PlayToggleSound(toggle1_1);
@@ -185,7 +191,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			num2Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD3) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD3)) {
 			if (!num3Last) {
 				toggle2 = !toggle2;  // Reverse Damage
 				PlayToggleSound(toggle2);
@@ -196,7 +202,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			num3Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD4) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD4)) {
 			if (!num4Last) {
 				toggle3 = !toggle3;  // Infinite Ammo
 				PlayToggleSound(toggle3);
@@ -207,7 +213,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			num4Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD5) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD5)) {
 			if (!num5Last) {
 				toggle4 = !toggle4;  // Freeze Trouble Meter
 				PlayToggleSound(toggle4);
@@ -218,7 +224,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			num5Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD6) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD6)) {
 			if (!num6Last) {
 				toggle5 = !toggle5;  // Vehicle Speed
 				PlayToggleSound(toggle5);
@@ -229,7 +235,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			num6Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD7) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD7)) {
 			if (!num7Last) {
 				Give_Tickets();
 				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
@@ -240,9 +246,9 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			num7Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD8) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD8)) {
 			if (!num8Last) {
-				toggle7 = !toggle7;  // Fly/Super Run
+				toggle7 = !toggle7;  // Player Speed
 				PlayToggleSound(toggle7);
 				num8Last = true;
 			}
@@ -251,12 +257,8 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			num8Last = false;
 		}
 
-		if (toggle7)
-		{
-			Player_Speed();
-		}
 
-		if (GetAsyncKeyState(VK_NUMPAD9) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD9)) {
 			if (!num9Last) {
 				toggle15 = !toggle15;  // No-Clip
 				PlayToggleSound(toggle15);
@@ -267,13 +269,15 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			num9Last = false;
 		}
 
-		if (!(GetAsyncKeyState(VK_CONTROL) & 0x8000))
+		if (!(TrainerHotkeyDown(VK_CONTROL)))
 		{
 			// F1-F7 keys
-			if (GetAsyncKeyState(VK_F1) & 0x8000) {
+			if (TrainerHotkeyDown(VK_F1)) {
 				if (!f1Last) {
+                    if (toggle12) {
 					toggle12_0 = !toggle12_0;  // Freeze English Class Timer
 					PlayToggleSound(toggle12_0);
+                    }
 					f1Last = true;
 				}
 			}
@@ -281,10 +285,12 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 				f1Last = false;
 			}
 
-			if (GetAsyncKeyState(VK_F2) & 0x8000) {
+			if (TrainerHotkeyDown(VK_F2)) {
 				if (!f2Last) {
+                    if (toggle12) {
 					toggle12_1 = !toggle12_1;  // Freeze Biology Class Timer
 					PlayToggleSound(toggle12_1);
+                    }
 					f2Last = true;
 				}
 			}
@@ -292,10 +298,12 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 				f2Last = false;
 			}
 
-			if (GetAsyncKeyState(VK_F3) & 0x8000) {
+			if (TrainerHotkeyDown(VK_F3)) {
 				if (!f3Last) {
+                    if (toggle12) {
 					toggle12_2 = !toggle12_2;  // Freeze Geography Class Timer
 					PlayToggleSound(toggle12_2);
+                    }
 					f3Last = true;
 				}
 			}
@@ -303,10 +311,12 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 				f3Last = false;
 			}
 
-			if (GetAsyncKeyState(VK_F4) & 0x8000) {
+			if (TrainerHotkeyDown(VK_F4)) {
 				if (!f4Last) {
+                    if (toggle12) {
 					toggle12_3 = !toggle12_3;  // Freeze Math Class Timer
 					PlayToggleSound(toggle12_3);
+                    }
 					f4Last = true;
 				}
 			}
@@ -314,10 +324,12 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 				f4Last = false;
 			}
 
-			if (GetAsyncKeyState(VK_F5) & 0x8000) {
+			if (TrainerHotkeyDown(VK_F5)) {
 				if (!f5Last) {
+                    if (toggle12) {
 					toggle12_4 = !toggle12_4;  // Music Class Ez Progress %
 					PlayToggleSound(toggle12_4);
+                    }
 					f5Last = true;
 				}
 			}
@@ -325,7 +337,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 				f5Last = false;
 			}
 
-			if (GetAsyncKeyState(VK_F6) & 0x8000) {
+			if (TrainerHotkeyDown(VK_F6)) {
 				if (!f6Last) {
 					ReverseTime();
 					PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
@@ -336,7 +348,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 				f6Last = false;
 			}
 
-			if (GetAsyncKeyState(VK_F7) & 0x8000) {
+			if (TrainerHotkeyDown(VK_F7)) {
 				if (!f7Last) {
 					ForwardTime();
 					PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
@@ -350,9 +362,9 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 	}  // End ALT key not held
 
 	// Hotkeys when ALT key is held
-	if (GetAsyncKeyState(VK_MENU) & 0x8000)
+	if (TrainerHotkeyDown(VK_MENU))
 	{
-		if (GetAsyncKeyState(VK_NUMPAD0) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD0)) {
 			if (!altNum0Last) {
 				AddMoney250();  // Add $250,000 money
 				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
@@ -363,7 +375,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			altNum0Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD1) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD1)) {
 			if (!altNum1Last) {
 				Get_All_Weapons(); // Give Weapons & Ammo
 				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
@@ -374,7 +386,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			altNum1Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD2) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD2)) {
 			if (!altNum2Last) {
 				toggle10 = !toggle10;  // Unlock All Weapons and Secret Weapons
 				PlayToggleSound(toggle10);
@@ -385,7 +397,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			altNum2Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD3) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD3)) {
 			if (!altNum3Last) {
 				toggle11 = !toggle11;  // Unlock All Collectibles
 				PlayToggleSound(toggle11);
@@ -396,7 +408,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			altNum3Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD4) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD4)) {
 			if (!altNum4Last) {
 				toggle12 = !toggle12;  // Classroom Cheats checkbox
 				PlayToggleSound(toggle12);
@@ -407,7 +419,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			altNum4Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD5) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD5)) {
 			if (!altNum5Last) {
 				toggle13 = !toggle13;  // Freeze Game Clock
 				PlayToggleSound(toggle13);
@@ -418,7 +430,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			altNum5Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD6) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD6)) {
 			if (!altNum6Last) {
 				toggle14 = !toggle14;  // No HUD
 				PlayToggleSound(toggle14);
@@ -429,7 +441,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			altNum6Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD7) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD7)) {
 			if (!altNum7Last) {
 				InstantLawnMow(); // Easy Lawn Mowing progress
 				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
@@ -440,7 +452,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			altNum7Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD8) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD8)) {
 			if (!altNum8Last) {
 				Refill_Health();
 				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
@@ -451,7 +463,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			altNum8Last = false;
 		}
 
-		if (GetAsyncKeyState(VK_NUMPAD9) & 0x8000) {
+		if (TrainerHotkeyDown(VK_NUMPAD9)) {
 			if (!altNum9Last) {
 				Pickup_Collectible();  // Teleport to Collectible (by proximity)
 				PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
@@ -464,10 +476,10 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 	}  // End ALT key held
 	
 	// When CTRL key is held
-	if (GetAsyncKeyState(VK_CONTROL) & 0x8000)
+	if (TrainerHotkeyDown(VK_CONTROL))
 	{
 		// Save Location
-		if (GetAsyncKeyState(VK_F1) & 0x8000)
+		if (TrainerHotkeyDown(VK_F1))
 		{
 			if (!ctrlF1Last) {
 				SaveLocation();  // Save Location
@@ -480,7 +492,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 		}
 
 		// Teleport to Saved Location
-		if (GetAsyncKeyState(VK_F2) & 0x8000)
+		if (TrainerHotkeyDown(VK_F2))
 		{
 			if (!ctrlF2Last) {
 				LoadLocation();  // Teleport to Saved Location
@@ -493,7 +505,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 		}
 
 		// Undo Teleport
-		if (GetAsyncKeyState(VK_F3) & 0x8000)
+		if (TrainerHotkeyDown(VK_F3))
 		{
 			if (!ctrlF3Last) {
 				UndoLocation();  // Undo Teleport
@@ -508,10 +520,10 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 
 	// Teleport keys with various modifier combos (T, Left Alt, Right Alt, Left Ctrl, Right Ctrl)
 	// T + Subtract/Add
-	if (GetAsyncKeyState('T') & 0x8000)
+	if (TrainerHotkeyDown('T'))
 	{
 		// Teleport Transistor - Decrement
-		if (GetAsyncKeyState(VK_SUBTRACT) & 0x8000)
+		if (TrainerHotkeyDown(VK_SUBTRACT))
 		{
 			if (!tMinusLast) {
 				Teleport_Transistor(false);
@@ -524,7 +536,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 		}
 
 		// Teleport Transistor - Increment
-		if (GetAsyncKeyState(VK_ADD) & 0x8000)
+		if (TrainerHotkeyDown(VK_ADD))
 		{
 			if (!tPlusLast) {
 				Teleport_Transistor(true);
@@ -538,9 +550,9 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 	}
 
 	// Left Alt + Subtract/Add
-	if (GetAsyncKeyState(VK_LMENU) & 0x8000)
+	if (TrainerHotkeyDown(VK_LMENU))
 	{
-		if (GetAsyncKeyState(VK_SUBTRACT) & 0x8000)
+		if (TrainerHotkeyDown(VK_SUBTRACT))
 		{
 			if (!lAltMinusLast) {
 				Teleport_Rubberband(false);
@@ -552,7 +564,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			lAltMinusLast = false;
 		}
 
-		if (GetAsyncKeyState(VK_ADD) & 0x8000)
+		if (TrainerHotkeyDown(VK_ADD))
 		{
 			if (!lAltPlusLast) {
 				Teleport_Rubberband(true);
@@ -566,9 +578,9 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 	}
 
 	// Right Alt + Subtract/Add
-	if (GetAsyncKeyState(VK_RMENU) & 0x8000)
+	if (TrainerHotkeyDown(VK_RMENU))
 	{
-		if (GetAsyncKeyState(VK_SUBTRACT) & 0x8000)
+		if (TrainerHotkeyDown(VK_SUBTRACT))
 		{
 			if (!rAltMinusLast) {
 				Teleport_GnG(false);
@@ -580,7 +592,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			rAltMinusLast = false;
 		}
 
-		if (GetAsyncKeyState(VK_ADD) & 0x8000)
+		if (TrainerHotkeyDown(VK_ADD))
 		{
 			if (!rAltPlusLast) {
 				Teleport_GnG(true);
@@ -594,9 +606,9 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 	}
 
 	// Left Ctrl + Subtract/Add
-	if (GetAsyncKeyState(VK_LCONTROL) & 0x8000)
+	if (TrainerHotkeyDown(VK_LCONTROL))
 	{
-		if (GetAsyncKeyState(VK_SUBTRACT) & 0x8000)
+		if (TrainerHotkeyDown(VK_SUBTRACT))
 		{
 			if (!lCtrlMinusLast) {
 				Teleport_Gnome(false);
@@ -608,7 +620,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			lCtrlMinusLast = false;
 		}
 
-		if (GetAsyncKeyState(VK_ADD) & 0x8000)
+		if (TrainerHotkeyDown(VK_ADD))
 		{
 			if (!lCtrlPlusLast) {
 				Teleport_Gnome(true);
@@ -622,9 +634,9 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 	}
 
 	// Right Ctrl + Subtract/Add
-	if (GetAsyncKeyState(VK_RCONTROL) & 0x8000)
+	if (TrainerHotkeyDown(VK_RCONTROL))
 	{
-		if (GetAsyncKeyState(VK_SUBTRACT) & 0x8000)
+		if (TrainerHotkeyDown(VK_SUBTRACT))
 		{
 			if (!rCtrlMinusLast) {
 				Teleport_Pump_Tomb(false);
@@ -636,7 +648,7 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 			rCtrlMinusLast = false;
 		}
 
-		if (GetAsyncKeyState(VK_ADD) & 0x8000)
+		if (TrainerHotkeyDown(VK_ADD))
 		{
 			if (!rCtrlPlusLast) {
 				Teleport_Pump_Tomb(true);
@@ -652,13 +664,6 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 	HandleEmergencyVehicleExit();
 	UpdateCustomFpsLimit();
 
-	if (toggle5) {
-		Vehicle_Speed();  // gives vehicle speed
-	}
-
-	if (toggle16) {
-		Vehicle_Fly();  // makes vehicle float
-	}
 	
 	return result;
 }

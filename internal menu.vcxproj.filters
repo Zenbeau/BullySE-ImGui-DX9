@@ -84,6 +84,7 @@
     <ClInclude Include="src\appearance.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="src\Flight.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\gui.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -146,6 +147,7 @@
     <ClCompile Include="src\dllmain.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\Flight.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\gui.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

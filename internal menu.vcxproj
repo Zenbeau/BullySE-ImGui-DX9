@@ -190,6 +190,7 @@
     <ClInclude Include="ext\assets\font.h" />
     <ClInclude Include="src\appearance.h" />
     <ClInclude Include="src\gui.h" />
+    <ClInclude Include="src\Flight.h" />
     <ClInclude Include="src\CreatePed.h" />
     <ClInclude Include="src\ModelSwap.h" />
     <ClInclude Include="src\hooks.h" />
@@ -212,6 +213,7 @@
     <ClCompile Include="ext\minhook\trampoline.c" />
     <ClCompile Include="src\dllmain.cpp" />
     <ClCompile Include="src\gui.cpp" />
+    <ClCompile Include="src\Flight.cpp" />
     <ClCompile Include="src\CreatePed.cpp" />
     <ClCompile Include="src\ModelSwap.cpp" />
     <ClCompile Include="src\hooks.cpp" />

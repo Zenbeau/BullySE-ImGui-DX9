@@ -3,11 +3,13 @@
 #include <cstdint>
 #include <atomic>
 #include <vector>
+#include "Flight.h"
 
 		// ----------- Globals ----------- //
 inline HINSTANCE dll_handle;
 inline int modulebase{};
 inline std::atomic_bool dllUnloading{ false };
+inline std::atomic_bool disableAllHotkeys{ false };
 inline std::atomic_uint32_t activeDllCallbacks{ 0 };
 
 class DllCallbackScope final
@@ -83,19 +85,6 @@ inline bool rCtrlMinusLast = false, rCtrlPlusLast = false;
 	//inline bool toggle6 = false;  // Max Tickets
 
 inline bool MarkAsNeeded = false;  // vehicle despawn flag
-inline bool toggle5 = false;  // Vehicle Speed
-inline bool toggle16 = false;  // Vehicle Fly
-inline bool vehicleLandingRequested = false;
-inline bool forceVehicleExitRequested = false;
-inline int JumpBackVehicleGravity{};
-inline int JumpBackVehicleCamera{};
-inline uintptr_t VehicleCameraDirectionOriginal{};
-inline uintptr_t VehicleCameraBaseDirection{};
-inline uintptr_t GetGameInputValue{};
-	inline float vehicleCameraYaw{};
-	inline bool vehicleCameraOrbitActive{};
-	inline float vehicleSpeed{ 0.3f };
-
 // Custom FPS limiter. fpsLimitInput is intentionally separate from the
 // committed value so editing the input cannot affect the game before Enter.
 inline bool customFpsEnabled = false;
@@ -108,25 +97,9 @@ inline std::uint64_t fpsSampleStartCounter = 0;
 inline int fpsSampleFrameCount = 0;
 inline float measuredGameFps = 0.0f;
 
-// Fly, Super Run
-	inline int JumpBack7_0{}; // View Angles
-	//inline int JumpBack7_1{}; // Player Velocity
-	inline int JumpBack7_2{}; // Fly/Super Run
-	inline int JumpBackFlyVertical{};
-	inline float viewAngles{}; // still being used in no-clip so don't remove
-	inline uintptr_t viewAngles2{};
-	//inline float pCoords1{};
-	inline float playerSpeed{ 0.3f };
-	inline float currentPlayerVerticalVelocity{};
-	inline float currentPlayerForwardVelocityX{};
-	inline float currentPlayerForwardVelocityY{};
-	inline bool playerForwardVelocityActive{};
-	inline float negative_float{ -1.0f }; // still being used in no-clip so don't remove
-	//inline int store_value{};
-	inline bool toggle7 = false;  // Fly, Super Run
 // No-Clip
 	inline int JumpBack15{};
-	inline float speed2{ 0.05f };
+	inline float speed2{ 0.03f };
 	inline int store_value2{};
 	inline bool toggle15 = false;  // No-Clip
 // Teleport to Saved Location
@@ -184,10 +157,6 @@ void Give_Individual_Weapon(int selectedItem4);
 void SaveLocation();
 void LoadLocation();
 void UndoLocation();
-void Player_Speed();
-void Vehicle_Speed();
-void Vehicle_Fly();
-void HandleEmergencyVehicleExit();
 void UpdateCustomFpsLimit();
 void RestoreCustomFpsLimit();
 void Refill_Health();
@@ -252,6 +221,7 @@ namespace gui
 	void RestoreWindowProcess() noexcept;
 	bool PrepareUnloadOnGameThread() noexcept;
 	void Destroy() noexcept;
+	void DeactivateAllCheats() noexcept;
 	void UpdateCursorClip() noexcept;
 	void ReleaseCursorClip() noexcept;
 	void CenterCursorInGameWindow() noexcept;
