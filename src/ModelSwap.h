@@ -94,6 +94,9 @@ namespace hooks
 	inline PlayerClothingRebuildFn PlayerClothingComposeOriginal = nullptr;
 	void __fastcall PlayerClothingCompose(void* clothingSystem, void*, uintptr_t player) noexcept;
 	void QueueJimmyClothingRecompose(uintptr_t player) noexcept;
+	using CreateModelInstanceFn = void(__thiscall*)(uintptr_t, uint32_t, uint32_t);
+	inline CreateModelInstanceFn CreateModelInstanceOriginal = nullptr;
+	void __fastcall CreateModelInstance(uintptr_t entity, void*, uint32_t flags, uint32_t options);
 	using UpdateStaminaFn = void(__thiscall*)(uintptr_t) noexcept;
 	inline UpdateStaminaFn UpdateStaminaOriginal = nullptr;
 	void __fastcall UpdateStamina(uintptr_t ped, void*) noexcept;

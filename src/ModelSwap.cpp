@@ -274,6 +274,11 @@ namespace
 static uintptr_t nativeControlPlayer = 0;
 static uintptr_t nativePlayerAINode = 0;
 static uintptr_t nativeActionRootNode = 0;
+static uintptr_t retainedControlPlayer = 0;
+static uintptr_t retainedPlayerAINode = 0;
+static uintptr_t retainedActionRootNode = 0;
+using RefreshSkeletonLimbBindingsFn = void(__thiscall*)(uintptr_t);
+static RefreshSkeletonLimbBindingsFn RefreshSkeletonLimbBindings = nullptr;
 static std::atomic_uintptr_t ratRetainedDefaultNode{ 0 };
 using ClearHeldWeaponFn = void(__thiscall*)(uintptr_t);
 using SelectWeaponWheelItemFn = void(__thiscall*)(uintptr_t, int);
@@ -314,6 +319,9 @@ static bool KeepRatPlayerUnarmed(uintptr_t player) noexcept
 
 static void ClearSwappedModelControls(uintptr_t playerObj, bool keepLoaded = false)
 {
+	retainedControlPlayer = 0;
+	retainedPlayerAINode = 0;
+	retainedActionRootNode = 0;
 	ratRetainedDefaultNode.store(0, std::memory_order_release);
 	hooks::ConfigureNativePedControls(0, nullptr);
 	hooks::jimmySpeechAppearanceModel.store(0, std::memory_order_release);
@@ -480,8 +488,60 @@ static void ConfigureSwappedModelControls(uintptr_t playerObj, PEDS ped)
 	nativeActionRootNode = actions ? *reinterpret_cast<uintptr_t*>(actions + 0x4B0) : 0;
 }
 
+static void ConfigureRetainedModelControls(uintptr_t player, uint16_t model)
+{
+	// Explicit overrides prevent model-based controller rebuilding from replacing
+	// Jimmy's action tree with this appearance model's NPC tree after a bust/load.
+	Set_Ped_Action_Tree(player, "/Global/Player", "Act/Player.act");
+	Set_Ped_AI_Tree(player, "/Global/PlayerAI", "Act/PlayerAI.act");
+	retainedControlPlayer = player;
+	const uintptr_t actions = *reinterpret_cast<uintptr_t*>(player + 0x2E0);
+	retainedActionRootNode = actions ? *reinterpret_cast<uintptr_t*>(actions + 0x4B0) : 0;
+	retainedPlayerAINode = actions ? *reinterpret_cast<uintptr_t*>(actions + 0x4B4) : 0;
+	if (model == 136)
+		ratRetainedDefaultNode.store(Get_Ped_Act_Obj(reinterpret_cast<uintptr_t>(
+			"/Global/Player/Default_KEY"), 0), std::memory_order_release);
+}
+
+static void RefreshRetainedModelSkeleton(uintptr_t player, uint16_t model)
+{
+	// Rat has no human hand/leg bindings; preserve its separate locomotion path.
+	if (model != 136 && *reinterpret_cast<uintptr_t*>(player + 0x114) &&
+		*reinterpret_cast<uintptr_t*>(player + 0x18))
+		RefreshSkeletonLimbBindings(player);
+}
+
 void MaintainSwappedModelControls()
 {
+	const uint16_t retainedModel = hooks::jimmySpeechAppearanceModel.load(std::memory_order_acquire);
+	if (retainedModel && !dllUnloading.load(std::memory_order_acquire) &&
+		*reinterpret_cast<uint8_t*>(modulebase + 0x81AF00) == 0)
+	{
+		const uintptr_t player = Get_Player_Object();
+		const uintptr_t actions = player ? *reinterpret_cast<uintptr_t*>(player + 0x2E0) : 0;
+		if (actions && *reinterpret_cast<uint16_t*>(player + 0x10E) == retainedModel)
+		{
+			// Active mission/cutscene overrides must finish before repairing fallback trees.
+			const bool actionFallback = *reinterpret_cast<char*>(actions + 0x4C0) == '\0' &&
+				*reinterpret_cast<char*>(actions + 0x500) == '\0';
+			const bool aiFallback = *reinterpret_cast<char*>(actions + 0x540) == '\0' &&
+				*reinterpret_cast<char*>(actions + 0x580) == '\0';
+			const bool actionReset = actionFallback && retainedActionRootNode &&
+				*reinterpret_cast<uintptr_t*>(actions + 0x4B0) != retainedActionRootNode;
+			const bool aiReset = aiFallback && retainedPlayerAINode &&
+				*reinterpret_cast<uintptr_t*>(actions + 0x4B4) != retainedPlayerAINode;
+			const bool replacedPlayer = player != retainedControlPlayer;
+			if ((replacedPlayer || actionReset || aiReset) &&
+				(actionFallback || std::strcmp(reinterpret_cast<const char*>(actions + 0x4C0), "/Global/Player") == 0) &&
+				(aiFallback || std::strcmp(reinterpret_cast<const char*>(actions + 0x540), "/Global/PlayerAI") == 0))
+			{
+				TrainerLog::Write("Retained model recovery: model=%u; restoring input=%u action=%u player=%u.",
+					retainedModel, aiReset, actionReset, replacedPlayer);
+				RefreshRetainedModelSkeleton(player, retainedModel);
+				ConfigureRetainedModelControls(player, retainedModel);
+			}
+		}
+	}
 	const uint16_t model = hooks::nativeSpeechModel.load(std::memory_order_acquire);
 	if (dllUnloading.load(std::memory_order_acquire) || !model ||
 		*reinterpret_cast<uint8_t*>(modulebase + 0x81AF00) != 0)
@@ -543,10 +603,9 @@ void Swap_Model(PEDS ped, bool keepJimmyTraits)
 
 	if (keepJimmyTraits)
 	{
-		Set_Ped_AI_Tree(playerObj, "/Global/PlayerAI", "Act/PlayerAI.act");
-		if (ped == static_cast<PEDS>(136))
-			ratRetainedDefaultNode.store(Get_Ped_Act_Obj(reinterpret_cast<uintptr_t>(
-				"/Global/Player/Default_KEY"), 0), std::memory_order_release);
+		if (ped != PEDS::PLAYER)
+			RefreshRetainedModelSkeleton(playerObj, static_cast<uint16_t>(ped));
+		ConfigureRetainedModelControls(playerObj, static_cast<uint16_t>(ped));
 	}
 	else
 		ConfigureSwappedModelControls(playerObj, ped);
@@ -1771,12 +1830,17 @@ void ModelSwap::Initialize()
 	Set_Ped_AI_Tree = reinterpret_cast<SetPedTreeFn>(modulebase + 0x740C0);
 	ClearHeldWeapon = reinterpret_cast<ClearHeldWeaponFn>(modulebase + 0xD9410);
 	SelectWeaponWheelItem = reinterpret_cast<SelectWeaponWheelItemFn>(modulebase + 0x15C840);
+	RefreshSkeletonLimbBindings = reinterpret_cast<RefreshSkeletonLimbBindingsFn>(modulebase + 0x72FB0);
 
 }
 
 void ModelSwap::InstallHooks()
 {
 	using namespace hooks;
+	if (TRAINER_LOG_STATUS("MH_CreateHook CreateModelInstance", MH_CreateHook(
+		reinterpret_cast<void*>(modulebase + 0x662F0), &CreateModelInstance,
+		reinterpret_cast<void**>(&CreateModelInstanceOriginal)
+	))) throw std::runtime_error("Unable to refresh retained-model skeleton bindings");
 	if (TRAINER_LOG_STATUS("MH_CreateHook IntegratePedMotion", MH_CreateHook(
 		reinterpret_cast<void*>(modulebase + 0x7D660), &IntegratePedMotion,
 		reinterpret_cast<void**>(&IntegratePedMotionOriginal)
@@ -2407,6 +2471,23 @@ void __fastcall hooks::UpdateSchoolViolations(uintptr_t manager, void*) noexcept
 	type = nativeType;
 	UpdateSchoolViolationsOriginal(manager);
 	type = playerType;
+}
+
+void __fastcall hooks::CreateModelInstance(uintptr_t entity, void*, uint32_t flags, uint32_t options)
+{
+	DllCallbackScope callbackScope;
+	CreateModelInstanceOriginal(entity, flags, options);
+	const uint16_t model = jimmySpeechAppearanceModel.load(std::memory_order_acquire);
+	if (!dllUnloading.load(std::memory_order_acquire) && model && entity &&
+		entity == *reinterpret_cast<uintptr_t*>(modulebase + 0x81AEA8) &&
+		*reinterpret_cast<uint16_t*>(entity + 0x10E) == model)
+	{
+		// Appearance-only swaps recreate the clump without CPed_SetModelAndTraits'
+		// limb rebinding. Never keep pointers into the previous clump: recycled
+		// allocations can turn Jimmy's old hand pointers into the new model's legs.
+		RefreshRetainedModelSkeleton(entity, model);
+		TrainerLog::Write("Retained model recovery: refreshed recreated skeleton for model=%u.", model);
+	}
 }
 
 void __fastcall hooks::PlayerClothingRebuild(

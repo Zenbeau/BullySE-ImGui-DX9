@@ -142,8 +142,7 @@ inline float measuredGameFps = 0.0f;
 	inline bool toggle14 = false;  // No HUD
 // Free Mouse Cursor
 	inline int JumpBack9{};
-	//int conditional_jmpB{ modulebase + 0x1CCECF0 };
-
+	
 // Ped Flags
 inline bool PedFlag2 = false;  // IsCrouching
 inline bool PedFlag9 = false;  // FadeOut

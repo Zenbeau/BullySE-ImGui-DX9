@@ -72,14 +72,14 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
-    <OutDir>$(SolutionDir)build\</OutDir>
-    <IntDir>$(SolutionDir)build\intermediates\</IntDir>
+    <OutDir>$(ProjectDir)build\</OutDir>
+    <IntDir>$(ProjectDir)build\intermediates\</IntDir>
     <IncludePath>$(DXSDK_DIR)Include;$(IncludePath);$(DXSDK_DIR)Lib\x86;$(LibraryPath)</IncludePath>
     <LibraryPath>$(DXSDK_DIR)Lib\x86;$(LibraryPath);$(DXSDK_DIR)Include;$(IncludePath)</LibraryPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <OutDir>$(SolutionDir)build\</OutDir>
-    <IntDir>$(SolutionDir)build\intermediates\</IntDir>
+    <OutDir>$(ProjectDir)build\</OutDir>
+    <IntDir>$(ProjectDir)build\intermediates\</IntDir>
     <IncludePath>$(DXSDK_DIR)Include;$(IncludePath);$(DXSDK_DIR)Lib\x86;$(LibraryPath)</IncludePath>
     <LibraryPath>$(DXSDK_DIR)Lib\x86;$(LibraryPath);$(DXSDK_DIR)Include;$(IncludePath)</LibraryPath>
   </PropertyGroup>
@@ -233,5 +233,6 @@
   <!-- Keep the DLL and refresh a same-name ASI after every successful build. -->
   <Target Name="CopyTrainerAsi" AfterTargets="Build" Condition="'$(ConfigurationType)' == 'DynamicLibrary' and '$(TargetExt)' == '.dll'">
     <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(TargetDir)$(TargetName).asi" SkipUnchangedFiles="true" />
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(ProjectDir)..\Publish-ImGui.ps1&quot; -TargetPath &quot;$(TargetPath)&quot; -PublicRelativePath &quot;BullySE-ImGui-DX9&quot;" />
   </Target>
 </Project>
