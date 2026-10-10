@@ -2732,11 +2732,98 @@ HWND Get_Game_HWND()
 //	}
 //}
 
-void align_text(const char* text, float width_avail, float padding = 0)
+enum class TextAlignment { BeginTab, Hotkey, BeginChildren, EndChildren, EndTab };
+
+// One helper aligns every row and tab to the widest shortcut in the entire menu.
+static void align_text(const char* text = nullptr,
+    TextAlignment operation = TextAlignment::Hotkey)
 {
-	ImVec2 size = ImGui::CalcTextSize(text);
-	ImGui::SameLine(((width_avail / 1.1f) - (size.x / 1.1f)) + padding);
-	ImGui::Text(text);
+    static float hotkeyStartX = 0.0f;
+    static float controlOffset = 0.0f;
+    static float childOffset = 0.0f;
+    static float childIndent = 0.0f;
+    if (operation == TextAlignment::BeginTab)
+    {
+        hotkeyStartX = ImGui::GetCursorPosX();
+        childOffset = 0.0f;
+        // 2.1 four-space tab stops: 30% less than the previous three-tab indent.
+        constexpr float childIndentTabs = 2.1f;
+        childIndent = std::ceil(ImGui::CalcTextSize("    ").x * childIndentTabs);
+        const char* menuHotkeys[] = {
+            "Alt + Numpad 0",
+            "Alt + Numpad 1",
+            "Alt + Numpad 2",
+            "Alt + Numpad 3",
+            "Alt + Numpad 4",
+            "Alt + Numpad 5",
+            "Alt + Numpad 6",
+            "Alt + Numpad 7",
+            "Alt + Numpad 8",
+            "Alt + Numpad 9",
+            "Ctrl + Alt + Home",
+            "Ctrl + F1",
+            "Ctrl + F2",
+            "Ctrl + F3",
+            "F1",
+            "F2",
+            "F3",
+            "F4",
+            "F5",
+            "F6",
+            "F7",
+            "Left Alt + Minus\nLeft Alt + Plus",
+            "Left Ctrl + Minus\nLeft Ctrl + Plus",
+            "Numpad 0",
+            "Numpad 1",
+            "Numpad 2",
+            "Numpad 3",
+            "Numpad 4",
+            "Numpad 5",
+            "Numpad 6",
+            "Numpad 7",
+            "Numpad 8",
+            "Numpad 9",
+            "Right Alt + Minus\nRight Alt + Plus",
+            "Right Ctrl + Minus\nRight Ctrl + Plus",
+            "T + Minus\nT + Plus",
+        };
+        float width = 0.0f;
+        for (const char* hotkey : menuHotkeys)
+            width = (std::max)(width, ImGui::CalcTextSize(hotkey).x);
+        const float gap = (std::max)(ImGui::GetStyle().ItemSpacing.x * 2.0f, ImGui::GetFontSize() * 0.65f);
+        controlOffset = width > 0.0f ? std::ceil(width + gap) : 0.0f;
+        // Tree and checkbox expansions use explicit child scopes in this helper.
+        ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, 0.0f);
+        if (controlOffset > 0.0f)
+            ImGui::Indent(controlOffset);
+        return;
+    }
+    if (operation == TextAlignment::BeginChildren)
+    {
+        childOffset += childIndent;
+        ImGui::Indent(childIndent);
+        return;
+    }
+    if (operation == TextAlignment::EndChildren)
+    {
+        ImGui::Unindent(childIndent);
+        childOffset -= childIndent;
+        return;
+    }
+    if (operation == TextAlignment::EndTab)
+    {
+        if (controlOffset > 0.0f)
+            ImGui::Unindent(controlOffset);
+        ImGui::PopStyleVar();
+        return;
+    }
+    if (text && text[0])
+    {
+        ImGui::SetCursorPosX(hotkeyStartX);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(text);
+        ImGui::SameLine(hotkeyStartX + controlOffset + childOffset);
+    }
 }
 
 static void HelpMarker(const char* desc)
@@ -2753,6 +2840,25 @@ static void HelpMarker(const char* desc)
 }
 
 
+// Preserve the dropdown scroll position and selected-item preview.
+static void SearchableWeaponCombo(const char* searchLabel, int& selected,
+    const char* const* items, int itemCount, ImGuiTextFilter& filter,
+    float comboWidth, float searchWidth)
+{
+    ImGui::SetNextItemWidth(comboWidth);
+    if (ImGui::BeginCombo("Select an option", items[selected]))
+    {
+        ImGui::SetNextItemWidth(searchWidth);
+        if (ImGui::InputText(searchLabel, filter.InputBuf, IM_ARRAYSIZE(filter.InputBuf)))
+            filter.Build();
+        for (int index = 0; index < itemCount; ++index)
+        {
+            if (filter.PassFilter(items[index]) && ImGui::Selectable(items[index], selected == index))
+                selected = index;
+        }
+        ImGui::EndCombo();
+    }
+}
 void PlayToggleSound(bool toggle)
 {
 	if (toggle)
@@ -2865,7 +2971,6 @@ void gui::Render() noexcept
 			ImGui::PushStyleColor(ImGuiCol_Header, ScaledMenuColor(darkNeutralColor, 0.77f, 200.0f / 255.0f));
 			ImGui::PushStyleColor(ImGuiCol_HeaderActive, ScaledMenuColor(accentColor, 0.90f, 180.0f / 255.0f));
 			ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ScaledMenuColor(accentColor, 0.60f, 130.0f / 255.0f));
-		
 			float defaultHeight = ImGui::GetFrameHeight();
 			float scale = fontManager.GetCurrentFontSize() / 35.0f;
 
@@ -2873,18 +2978,19 @@ void gui::Render() noexcept
 			{
 				if (ImGui::BeginTabItem("Main"))
 				{
+					align_text(nullptr, TextAlignment::BeginTab);
 					if (ImGui::Checkbox("Invulnerable", &toggle17))
 					{
 						PlayToggleSound(toggle17);
 					}
 
+					align_text("Numpad 0");
 					if (ImGui::Checkbox("Godmode", &toggle0))
 					{
 						PlayToggleSound(toggle0);
 					}
 					ImGui::SameLine();
 					HelpMarker("Godmode for allies will not always work properly (on missions like 'Defend Bucky', 'The Candidate' and probably more) due to this game being a bad port, it has some bugs. Some of these bugs were fixed by SilentPatch, but there are still some bugs left unfixed at this point.");
-					align_text("Numpad 0", ImGui::GetContentRegionAvail().x);
 
 					uintptr_t health_ptr = mem::FindAddress(modulebase + 0x81AEA8, { 0x1CB8 });
 					if (health_ptr)
@@ -2902,13 +3008,13 @@ void gui::Render() noexcept
 						}
 					}
 
+					align_text("Alt + Numpad 8");
 					if (ImGui::Button("Refill Player Health"))
 					{
 						Refill_Health();
 
 						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 					}
-					align_text("Alt + Numpad 8", ImGui::GetContentRegionAvail().x);
 
 					if (ImGui::Button("Knockout Player"))
 					{
@@ -2919,17 +3025,17 @@ void gui::Render() noexcept
 					ImGui::SameLine();
 					HelpMarker("If you ever get stuck or kinda broke the game (which can happen when teleporting inside to the collectibles), try KO'ing yourself, it should respawn you back up. Turn off No-Clip or Player Fly so you can fall freely into the abyss.");
 
+					align_text("Numpad 1");
 					if (ImGui::Checkbox("Super Damage", &toggle1_0))
 					{
 						PlayToggleSound(toggle1_0);
 					}
-					align_text("Numpad 1", ImGui::GetContentRegionAvail().x);
 
+					align_text("Numpad 2");
 					if (ImGui::Checkbox("Ultra Damage", &toggle1_1))
 					{
 						PlayToggleSound(toggle1_1);
 					}
-					align_text("Numpad 2", ImGui::GetContentRegionAvail().x);
 
 					if (ImGui::Checkbox("Damage Multiplier", &toggle1_2))
 					{
@@ -2939,36 +3045,37 @@ void gui::Render() noexcept
 					HelpMarker("Ctrl+Left click on the slider to input value manually. You can go out of the provided range, and you can even select a very negative number and hit allies to increase their HP, essentially giving them Godmode depending on how much reverse damage you do to them.");
 					if (toggle1_2)
 					{
-						ImGui::SameLine();
+						align_text(nullptr, TextAlignment::BeginChildren);
 						ImGui::SetNextItemWidth(600.0f * scale);
 						ImGui::SliderFloat("##DmgMultiplier", &Dmg_Multiplier, 1.0f, 100.0f, "%.0f");
+						align_text(nullptr, TextAlignment::EndChildren);
 					}
 
+					align_text("Numpad 3");
 					if (ImGui::Checkbox("Reverse Damage", &toggle2))
 					{
 						PlayToggleSound(toggle2);
 					}
-					align_text("Numpad 3", ImGui::GetContentRegionAvail().x);
 
+					align_text("Numpad 4");
 					if (ImGui::Checkbox("Infinite Ammo", &toggle3))
 					{
 						PlayToggleSound(toggle3);
 					}
-					align_text("Numpad 4", ImGui::GetContentRegionAvail().x);
 
+					align_text("Numpad 5");
 					if (ImGui::Checkbox("Freeze Trouble Meter", &toggle4))
 					{
 						PlayToggleSound(toggle4);
 					}
-					align_text("Numpad 5", ImGui::GetContentRegionAvail().x);
 
+					align_text("Alt + Numpad 7");
 					if (ImGui::Button("Easy Lawn Mowing"))
 					{
 						InstantLawnMow();
 
 						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 					}
-					align_text("Alt + Numpad 7", ImGui::GetContentRegionAvail().x);
 
 					if (ImGui::Button("Save Game anywhere"))
 					{
@@ -2983,13 +3090,16 @@ void gui::Render() noexcept
 					ImGui::SameLine();
 					HelpMarker("Haven't tested this much, but it should allow you to save the game anywhere, even outside on the Main Map. I don't recommend saving the game during missions, but you might get away with it honestly. Depends on how the game handles it.");
 					
+					align_text(nullptr, TextAlignment::EndTab);
 					ImGui::EndTabItem();
 				}
 
 				if (ImGui::BeginTabItem("Weapon/Item"))
 				{
+					align_text(nullptr, TextAlignment::BeginTab);
 					if (ImGui::TreeNode("Money"))
 					{
+						align_text(nullptr, TextAlignment::BeginChildren);
 						uintptr_t money_ptr = mem::FindAddress(modulebase + 0x81AEA8, { 0x1CA0 });
 						if (money_ptr)
 						{
@@ -3016,13 +3126,13 @@ void gui::Render() noexcept
 
 							PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 						}
+						align_text("Alt + Numpad 0");
 						if (ImGui::Button("Add $250,000"))
 						{
 							AddMoney250();
 
 							PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 						}
-						align_text("Alt + Numpad 0", ImGui::GetContentRegionAvail().x);
 
 						if (ImGui::Button("Subtract $50,000"))
 						{
@@ -3044,18 +3154,20 @@ void gui::Render() noexcept
 
 							PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 						}
+						align_text(nullptr, TextAlignment::EndChildren);
 						ImGui::TreePop();
 					}
 
 					if (ImGui::TreeNode("Give Item"))
 					{
+						align_text(nullptr, TextAlignment::BeginChildren);
+						align_text("Numpad 7");
 						if (ImGui::Button("Give 100 Tickets"))
 						{
 							Give_Tickets();  // give 100 tickets
 
 							PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 						}
-						align_text("Numpad 7", ImGui::GetContentRegionAvail().x);
 
 						if (ImGui::Button("Max Tickets"))
 						{
@@ -3073,11 +3185,13 @@ void gui::Render() noexcept
 							PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 						}
 
+						align_text(nullptr, TextAlignment::EndChildren);
 						ImGui::TreePop();
 					}
 
 					ImGui::NewLine();
 
+					align_text("Alt + Numpad 1");
 					if (ImGui::Button("Give Most Weapons"))
 					{
 						Get_All_Weapons(); // Get Weapons
@@ -3086,7 +3200,6 @@ void gui::Render() noexcept
 					}
 					//ImGui::SameLine();
 					//HelpMarker("Will only give you weapons you have unlocked so far in the story. To get all weapons earlier in the game, use 'Unlock All Weapons and Secret Weapons'.");
-					align_text("Alt + Numpad 1", ImGui::GetContentRegionAvail().x);
 
 					ImGui::NewLine();
 
@@ -3099,8 +3212,11 @@ void gui::Render() noexcept
 					
 					static int selectedItem4 = 0;
 					ImGui::Text("Weapons");
-					ImGui::SetNextItemWidth(550.0f * scale);
-					ImGui::Combo("Select an option", &selectedItem4, items4, IM_ARRAYSIZE(items4));
+					static ImGuiTextFilter weaponsFilter;
+					ImGui::PushID("WeaponsCombo");
+					SearchableWeaponCombo("Search Weapons", selectedItem4, items4, IM_ARRAYSIZE(items4),
+						weaponsFilter, 550.0f * scale, 350.0f * scale);
+					ImGui::PopID();
 
 					if (ImGui::Button("Give Individual Weapon"))
 					{
@@ -3123,27 +3239,8 @@ void gui::Render() noexcept
 					static int selectedItem6 = 0; // Index of the selected item
 					ImGui::Text("Special Weapons");
 					static ImGuiTextFilter filter3;
-					ImGui::SetNextItemWidth(450.0f * scale);
-
-					if (ImGui::BeginCombo("Select an option", items6[selectedItem6]))
-					{
-						ImGui::SetNextItemWidth(350.0f * scale);
-
-						ImGui::InputText("Search SWeapons", filter3.InputBuf, IM_ARRAYSIZE(filter3.InputBuf));
-						filter3.Build();
-						for (int n = 0; n < IM_ARRAYSIZE(items6); n++)
-						{
-							if (filter3.PassFilter(items6[n]) || filter3.InputBuf[0] == '\0')
-							{
-								bool is_selected = (selectedItem6 == n);
-								if (ImGui::Selectable(items6[n], is_selected))
-									selectedItem6 = n;
-								if (is_selected)
-									ImGui::SetItemDefaultFocus();
-							}
-						}
-						ImGui::EndCombo();
-					}
+					SearchableWeaponCombo("Search SWeapons", selectedItem6, items6, IM_ARRAYSIZE(items6),
+						filter3, 450.0f * scale, 350.0f * scale);
 					ImGui::PopID();
 
 					if (ImGui::Button("Create Special Weapon"))
@@ -3168,27 +3265,8 @@ void gui::Render() noexcept
 					static int selectedItem7 = 0; // Index of the selected item
 					ImGui::Text("Throwable Weapons");
 					static ImGuiTextFilter filter4;
-					ImGui::SetNextItemWidth(450.0f * scale);
-
-					if (ImGui::BeginCombo("Select an option", items7[selectedItem7]))
-					{
-						ImGui::SetNextItemWidth(350.0f * scale);
-
-						ImGui::InputText("Search Throwables", filter4.InputBuf, IM_ARRAYSIZE(filter4.InputBuf));
-						filter4.Build();
-						for (int n = 0; n < IM_ARRAYSIZE(items7); n++)
-						{
-							if (filter4.PassFilter(items7[n]) || filter4.InputBuf[0] == '\0')
-							{
-								bool is_selected = (selectedItem7 == n);
-								if (ImGui::Selectable(items7[n], is_selected))
-									selectedItem7 = n;
-								if (is_selected)
-									ImGui::SetItemDefaultFocus();
-							}
-						}
-						ImGui::EndCombo();
-					}
+					SearchableWeaponCombo("Search Throwables", selectedItem7, items7, IM_ARRAYSIZE(items7),
+						filter4, 450.0f * scale, 350.0f * scale);
 					ImGui::PopID();
 
 					if (ImGui::Button("Create Throwable Weapon"))
@@ -3228,19 +3306,22 @@ void gui::Render() noexcept
 
 					ImGui::NewLine();
 
+					align_text("Alt + Numpad 2");
 					if (ImGui::Checkbox("Unlock All Weapons and Secret Weapons", &toggle10))
 					{
 						PlayToggleSound(toggle10);
 					}
-					align_text("Alt + Numpad 2", ImGui::GetContentRegionAvail().x);
 
+					align_text(nullptr, TextAlignment::EndTab);
 					ImGui::EndTabItem();
 				}
 
 				if (ImGui::BeginTabItem("Movement/Speed"))
 				{
+					align_text(nullptr, TextAlignment::BeginTab);
 					if (ImGui::TreeNode("Coordinates"))
 					{
+						align_text(nullptr, TextAlignment::BeginChildren);
 						uintptr_t playerObj = mem::FindAddress(modulebase + 0x82AA68, { 0x30 });
 						if (playerObj)
 						{
@@ -3270,6 +3351,7 @@ void gui::Render() noexcept
 							}
 						}
 
+						align_text(nullptr, TextAlignment::EndChildren);
 						ImGui::TreePop();
 					}
 					ImGui::NewLine();
@@ -3303,8 +3385,6 @@ void gui::Render() noexcept
 								}
 							}
 
-							if (is_selected)
-								ImGui::SetItemDefaultFocus();
 						}
 
 						ImGui::EndCombo();
@@ -3334,17 +3414,22 @@ void gui::Render() noexcept
 					
 					ImGui::NewLine();
 
+					align_text("Numpad 6");
 					if (ImGui::Checkbox("Vehicle Speed", &toggle5)) PlayToggleSound(toggle5);
 					ImGui::SameLine();
 					HelpMarker("Horizontal movement. Enable Vehicle Fly separately to float and move vertically.\n\nKeyboard:\nhold Left Shift and control direction with mouse\nT - Speed up\nG - Slow down\n\nController:\nhold A and control direction with left stick");
-					align_text("Numpad 6", ImGui::GetContentRegionAvail().x);
 					if (ImGui::Checkbox("Vehicle Fly", &toggle16)) PlayToggleSound(toggle16);
 					ImGui::SameLine();
 					HelpMarker("Float and move vertically. Enable Vehicle Speed separately for horizontal movement.\n\nKeyboard:\nSpacebar - Upwards\nCaps Lock - Downwards\nT - Speed up\nG - Slow down\n\nController:\nB - Upwards\nD-pad down - Downwards");
-					ImGui::Text("Vehicle Speed Modifier");
-					ImGui::SameLine();
-					ImGui::SetNextItemWidth(400.0f * scale);
-					ImGui::SliderFloat("##VehicleSpeedSlider", &vehicleSpeed, 0.05f, 2.0f, "%.2f");
+					if (toggle5 || toggle16)
+					{
+						align_text(nullptr, TextAlignment::BeginChildren);
+						ImGui::TextUnformatted("Vehicle Speed Modifier");
+						ImGui::SameLine();
+						ImGui::SetNextItemWidth(400.0f * scale);
+						ImGui::SliderFloat("###VehicleSpeedSlider", &vehicleSpeed, 0.05f, 2.0f, "%.2f");
+						align_text(nullptr, TextAlignment::EndChildren);
+					}
 					if (ImGui::Button("Emergency Exit Vehicle"))
 					{
 						forceVehicleExitRequested = true;
@@ -3352,53 +3437,59 @@ void gui::Render() noexcept
 					}
                     ImGui::SameLine();
                     HelpMarker("With Vehicle Speed or Vehicle Fly enabled, car-entry permission is managed automatically; no CanDriveCars flag change is needed. Press Grapple/Interact/Dismount button (controller: Y/Triangle) to emergency exit. With both disabled, player will dismount normally.");
-					ImGui::NewLine();
+					align_text("Numpad 8");
 					if (ImGui::Checkbox("Player Speed", &toggle7)) PlayToggleSound(toggle7);
 					ImGui::SameLine();
 					HelpMarker("Horizontal movement. Enable Player Fly separately to float and move vertically.\n\nKeyboard:\nhold Left Shift and control direction with mouse\nT - Speed up\nG - Slow down\n\nController:\nhold A and control direction with left stick");
-					align_text("Numpad 8", ImGui::GetContentRegionAvail().x);
 					if (ImGui::Checkbox("Player Fly", &playerFlyEnabled)) PlayToggleSound(playerFlyEnabled);
 					ImGui::SameLine();
 					HelpMarker("Float and move vertically. Enable Player Speed separately for horizontal movement.\n\nKeyboard:\nSpacebar - Upwards\nCaps Lock - Downwards\nT - Speed up\nG - Slow down\n\nController:\nB - Upwards\nD-pad down - Downwards");
-					ImGui::Text("Player Speed Modifier");
-					ImGui::SameLine();
-					ImGui::SetNextItemWidth(400.0f * scale);
-					ImGui::SliderFloat("##PlayerSpeedSlider", &playerSpeed, 0.05f, 2.0f, "%.2f");
+					if (toggle7 || playerFlyEnabled)
+					{
+						align_text(nullptr, TextAlignment::BeginChildren);
+						ImGui::TextUnformatted("Player Speed Modifier");
+						ImGui::SameLine();
+						ImGui::SetNextItemWidth(400.0f * scale);
+						ImGui::SliderFloat("###PlayerSpeedSlider", &playerSpeed, 0.05f, 2.0f, "%.2f");
+						align_text(nullptr, TextAlignment::EndChildren);
+					}
 
+					align_text("Numpad 9");
 					if (ImGui::Checkbox("Player No-Clip", &toggle15))
 					{
 						PlayToggleSound(toggle15);
 					}
 					ImGui::SameLine();
 					HelpMarker("Controls: \nForward - Shift\nUpward - Spacebar\nDownward - Caps Lock");
-					align_text("Numpad 9", ImGui::GetContentRegionAvail().x);
 
+					ImGui::NewLine();
+					align_text("Ctrl + F1");
 					if (ImGui::Button("Save Location"))
 					{
 						SaveLocation();
 
 						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 					}
-					align_text("Ctrl + F1", ImGui::GetContentRegionAvail().x);
 
+					align_text("Ctrl + F2");
 					if (ImGui::Button("Teleport to Saved Location"))
 					{
 						LoadLocation();
 
 						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 					}
-					align_text("Ctrl + F2", ImGui::GetContentRegionAvail().x);
 
+					align_text("Ctrl + F3");
 					if (ImGui::Button("Undo Teleport"))
 					{
 						UndoLocation();
 
 						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 					}
-					align_text("Ctrl + F3", ImGui::GetContentRegionAvail().x);
 
 					ImGui::NewLine();
 
+					align_text("Alt + Numpad 9");
 					if (ImGui::Button("Teleport to Collectible (by proximity)"))
 					{
 						Pickup_Collectible();
@@ -3407,10 +3498,10 @@ void gui::Render() noexcept
 					}
 					ImGui::SameLine();
 					HelpMarker("works for Transistors, Rubberbands, and G&G Cards. does not work for Gnomes, Pumpkins, and Tombstones. For this teleport cheat to work, you have to be near the collectible item in order to pick it up because the game hasn't loaded the items that are really far from you.");
-					align_text("Alt + Numpad 9", ImGui::GetContentRegionAvail().x);
 
 					ImGui::NewLine();
 
+					align_text("T + Minus\nT + Plus");
 					if (ImGui::Button("Previous Transistor"))
 					{
 						Teleport_Transistor(false);
@@ -3428,8 +3519,8 @@ void gui::Render() noexcept
 					}
 					ImGui::SameLine();
 					HelpMarker("Previous Transistor: T + Subtract key\nNext Transistor: T + Add key\n\nThis is for all the Transistors that can be found outside. I recommend you to turn on Player Fly or No-Clip as you do these to avoid falling through the ground because when you teleport too far, the area hasn't loaded yet. Note: the game tends to crash while doing this and entering/exiting buildings afterward or while loading game. I'm not sure of the cause of the crash, could be a game bug. I would say just save regularly so you don't lose progress.");
-					align_text("T + Minus ... T + Plus", ImGui::GetContentRegionAvail().x);
 
+					align_text("Left Alt + Minus\nLeft Alt + Plus");
 					if (ImGui::Button("Previous Rubberband"))
 					{
 						Teleport_Rubberband(false);
@@ -3447,8 +3538,8 @@ void gui::Render() noexcept
 					}
 					ImGui::SameLine();
 					HelpMarker("Previous Rubberband: Left Alt + Subtract key\nNext Rubberband: Left Alt + Add key\n\nThis is for all the Rubberbands that can be found outside. I recommend you to turn on Player Fly or No-Clip as you do these to avoid falling through the ground because when you teleport too far, the area hasn't loaded yet. Note: the game tends to crash while doing this and entering/exiting buildings afterward or while loading game. I'm not sure of the cause of the crash, could be a game bug. I would say just save regularly so you don't lose progress.");
-					align_text("Left Alt + Minus ... Left Alt + Plus", ImGui::GetContentRegionAvail().x);
 
+					align_text("Right Alt + Minus\nRight Alt + Plus");
 					if (ImGui::Button("Previous G&G card"))
 					{
 						Teleport_GnG(false);
@@ -3466,8 +3557,8 @@ void gui::Render() noexcept
 					}
 					ImGui::SameLine();
 					HelpMarker("Previous G&G card: Right Alt + Subtract key\nNext G&G card: Right Alt + Add key\n\nThis is for all the G&G cards that can be found outside. I recommend you to turn on Player Fly or No-Clip as you do these to avoid falling through the ground because when you teleport too far, the area hasn't loaded yet. Note: the game tends to crash while doing this and entering/exiting buildings afterward or while loading game. I'm not sure of the cause of the crash, could be a game bug. I would say just save regularly so you don't lose progress.");
-					align_text("Right Alt + Minus ... Right Alt + Plus", ImGui::GetContentRegionAvail().x);
 
+					align_text("Left Ctrl + Minus\nLeft Ctrl + Plus");
 					if (ImGui::Button("Previous Gnome"))
 					{
 						Teleport_Gnome(false);
@@ -3485,8 +3576,8 @@ void gui::Render() noexcept
 					}
 					ImGui::SameLine();
 					HelpMarker("Previous Gnome: Left Ctrl + Subtract key\nNext Gnome: Left Ctrl + Add key\n\nI recommend you to turn on Player Fly or No-Clip as you do these to avoid falling through the ground because when you teleport too far, the area hasn't loaded yet.");
-					align_text("Left Ctrl + Minus ... Left Ctrl + Plus", ImGui::GetContentRegionAvail().x);
 
+					align_text("Right Ctrl + Minus\nRight Ctrl + Plus");
 					if (ImGui::Button("Previous Pumpkin/Tombstone"))
 					{
 						Teleport_Pump_Tomb(false);
@@ -3504,7 +3595,6 @@ void gui::Render() noexcept
 					}
 					ImGui::SameLine();
 					HelpMarker("Previous Pumpkin/Tombstone: Right Ctrl + Subtract key\nNext Pumpkin/Tombstone: Right Ctrl + Add key\n\nThis only works for their Halloween locations (outside ones). If you miss this event, you'll have to go to the school basement for Pumpkins. For Tombstones, you can break them again in the 'Smash It Up' mission with Zoe in chapter 5 where you have to break stuff. I recommend you to turn on Player Fly or No-Clip as you do these to avoid falling through the ground because when you teleport too far, the area hasn't loaded yet.");
-					align_text("Right Ctrl + Minus ... Right Ctrl + Plus", ImGui::GetContentRegionAvail().x);
 
 					ImGui::NewLine();
 
@@ -3568,21 +3658,23 @@ void gui::Render() noexcept
 
 					ImGui::NewLine();
 
+					align_text("Alt + Numpad 3");
 					if (ImGui::Checkbox("Unlock All Collectibles", &toggle11))
 					{
 						PlayToggleSound(toggle11);
 					}
 					ImGui::SameLine();
 					HelpMarker("Will unlock all collectibles in the pause menu, but won't trigger collectible completion flag i.e. you likely won't get reward. I recommend teleporting to each one to properly collect them. I don't recommend using this until you have at least beat the game. If you get all collectibles early and then as you may know, on some missions you're supposed to collect transistors for example, you won't be able to collect that transistor because you already unlocked them all with this cheat. You might get stuck on the mission, so use at your own risk.");
-					align_text("Alt + Numpad 3", ImGui::GetContentRegionAvail().x);
 
 					//ImGui::NewLine();
 					
+					align_text(nullptr, TextAlignment::EndTab);
 					ImGui::EndTabItem();
 				}
 
 				if (ImGui::BeginTabItem("Ped"))
 				{
+					align_text(nullptr, TextAlignment::BeginTab);
 					const PEDS selectedPed = DrawPedSelection(scale);
 
 					const bool canSpawnSelectedPed = selectedPed != PEDS::PLAYER;
@@ -3624,6 +3716,7 @@ void gui::Render() noexcept
 
 					if (ImGui::TreeNode("Set Ped Flags (Player)"))
 					{
+						align_text(nullptr, TextAlignment::BeginChildren);
 						uintptr_t playerObj = Get_Player_Object();
 
 						if (playerObj)
@@ -3689,21 +3782,25 @@ void gui::Render() noexcept
 							}
 						}
 						
+						align_text(nullptr, TextAlignment::EndChildren);
 						ImGui::TreePop();
 					}
 					ImGui::SameLine();
 					HelpMarker("These flags will revert back to their original value after you get busted and stuff. You can turn on the 'Immortal' flag which will make it so you can't get busted or get knocked out. If a box is still checked despite the flag effect no longer working, try deactivating then activating it again.");
 					
+					align_text(nullptr, TextAlignment::EndTab);
 					ImGui::EndTabItem();
 				}
 
 				if (ImGui::BeginTabItem("Misc"))
 				{
+					align_text(nullptr, TextAlignment::BeginTab);
 					if (ImGui::Button("Deactivate all cheats"))
 					{
 						DeactivateAllCheats();
 						PlayToggleSound(false);
 					}
+					align_text("Ctrl + Alt + Home");
 					bool hotkeysDisabled = disableAllHotkeys.load();
 					if (ImGui::Checkbox("Disable all hotkeys", &hotkeysDisabled))
 					{
@@ -3711,93 +3808,81 @@ void gui::Render() noexcept
 						PlayToggleSound(hotkeysDisabled);
 					}
 					ImGui::SameLine();
-                    HelpMarker("Blocks cheat toggle and action shortcuts. Enabled cheats remain active, including movement controls. Menu toggle and unload remain available.");
+                    HelpMarker("Blocks cheat toggle and action shortcuts. Enabled cheats remain active, including movement controls. Ctrl + Alt + Home always toggles this setting. Menu toggle and unload remain available.");
                     ImGui::NewLine();
+					align_text("Alt + Numpad 4");
 					if (ImGui::Checkbox("Classroom Cheats", &toggle12))
 					{
 						PlayToggleSound(toggle12);
 					}
-					align_text("Alt + Numpad 4", ImGui::GetContentRegionAvail().x);
 					{
 						if (toggle12)
 						{
-							ImGui::Text("	");
-							ImGui::SameLine();
+							align_text(nullptr, TextAlignment::BeginChildren);
+							align_text("F1");
 							if (ImGui::Checkbox("Freeze English Class Timer", &toggle12_0))
 							{
 								PlayToggleSound(toggle12_0);
 							}
-							align_text("F1", ImGui::GetContentRegionAvail().x);
 
-							ImGui::Text("	");
-							ImGui::SameLine();
+							align_text("F2");
 							if (ImGui::Checkbox("Freeze Biology Class Timer", &toggle12_1))
 							{
 								PlayToggleSound(toggle12_1);
 							}
-							align_text("F2", ImGui::GetContentRegionAvail().x);
 
-							ImGui::Text("	");
-							ImGui::SameLine();
+							align_text("F3");
 							if (ImGui::Checkbox("Freeze Geography Class Timer", &toggle12_2))
 							{
 								PlayToggleSound(toggle12_2);
 							}
-							align_text("F3", ImGui::GetContentRegionAvail().x);
 
-							ImGui::Text("	");
-							ImGui::SameLine();
+							align_text("F4");
 							if (ImGui::Checkbox("Freeze Math Class Timer", &toggle12_3))
 							{
 								PlayToggleSound(toggle12_3);
 							}
-							align_text("F4", ImGui::GetContentRegionAvail().x);
 
-							ImGui::Text("	");
-							ImGui::SameLine();
+							align_text("F5");
 							if (ImGui::Checkbox("Music Class Ez Progress %", &toggle12_4))
 							{
 								PlayToggleSound(toggle12_4);
 							}
-							align_text("F5", ImGui::GetContentRegionAvail().x);
+							align_text(nullptr, TextAlignment::EndChildren);
 						}
 					}
 
+					align_text("Alt + Numpad 5");
 					if (ImGui::Checkbox("Freeze Game Clock", &toggle13))
 					{
 						PlayToggleSound(toggle13);
 					}
-					align_text("Alt + Numpad 5", ImGui::GetContentRegionAvail().x);
 
-					const float timeRowStartX = ImGui::GetCursorPosX();
-					const float timeButtonColumn = timeRowStartX
-						+ ImGui::CalcTextSize("Fast Forward Time  ").x
-						+ ImGui::GetStyle().ItemSpacing.x;
-					ImGui::Text("Reverse Time  ");
-					ImGui::SameLine(timeButtonColumn);
+					align_text("F6");
 					if (ImGui::Button("    -    "))
 					{
 						ReverseTime();
 
 						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 					}
-					align_text("F6", ImGui::GetContentRegionAvail().x);
+					ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+					ImGui::TextUnformatted("Reverse Time");
 
-					ImGui::Text("Fast Forward Time  ");
-					ImGui::SameLine(timeButtonColumn);
+					align_text("F7");
 					if (ImGui::Button("    +    "))
 					{
 						ForwardTime();
 
 						PlaySoundA(MAKEINTRESOURCEA(102), dll_handle, SND_RESOURCE | SND_ASYNC);
 					}
-					align_text("F7", ImGui::GetContentRegionAvail().x);
+					ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+					ImGui::TextUnformatted("Fast Forward Time");
 
+					align_text("Alt + Numpad 6");
 					if (ImGui::Checkbox("No HUD", &toggle14))
 					{
 						PlayToggleSound(toggle14);
 					}
-					align_text("Alt + Numpad 6", ImGui::GetContentRegionAvail().x);
 
 					ImGui::NewLine();
 
@@ -3810,6 +3895,7 @@ void gui::Render() noexcept
 					HelpMarker("Enter a whole-number FPS limit, then press Enter to apply it. A value of 0 unlocks the frame rate.\n\nSome missions and cutscenes can malfunction above 30 or 60 FPS, so temporarily return to 30 if one behaves incorrectly.");
 					if (customFpsEnabled)
 					{
+						align_text(nullptr, TextAlignment::BeginChildren);
 						ImGui::SetNextItemWidth(180.0f * scale);
 						if (ImGui::InputInt("FPS Limit", &fpsLimitInput, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue))
 						{
@@ -3823,6 +3909,7 @@ void gui::Render() noexcept
 							ImGui::Text("Current Game FPS: %.1f", measuredGameFps);
 						else
 							ImGui::Text("Current Game FPS: measuring...");
+						align_text(nullptr, TextAlignment::EndChildren);
 					}
 
 					ImGui::NewLine();
@@ -3830,6 +3917,7 @@ void gui::Render() noexcept
 					fontManager.FontCombo();  // font size combo
 					fontManager.ColorControls();
 
+					align_text(nullptr, TextAlignment::EndTab);
 					ImGui::EndTabItem();
 				}
 
@@ -3882,16 +3970,16 @@ LRESULT CALLBACK WindowProcess(
 		gui::ReleaseCursorClip();
 	}
 
-	// toggle menu
-	if (message == WM_KEYUP && wideParam == VK_HOME)
-	{
-		ImGui_ImplWin32_WndProcHandler(window, message, wideParam, longParam);
-		gui::open = !gui::open;
-		TrainerLog::Menu(gui::open);
-		if (gui::open)
-			gui::CenterCursorInGameWindow();
-		return 0;
-	}
+	// Home menu toggle temporarily disabled; Ctrl+Alt+Home controls hotkey blocking.
+//	if (message == WM_KEYUP && wideParam == VK_HOME)
+//	{
+//		ImGui_ImplWin32_WndProcHandler(window, message, wideParam, longParam);
+//		gui::open = !gui::open;
+//		TrainerLog::Menu(gui::open);
+//		if (gui::open)
+//			gui::CenterCursorInGameWindow();
+//		return 0;
+//	}
 
 	// Always forward focus, device changes and key releases to the backend.
 	const LRESULT imguiResult = ImGui_ImplWin32_WndProcHandler(

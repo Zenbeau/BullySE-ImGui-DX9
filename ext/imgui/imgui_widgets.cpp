@@ -1707,8 +1707,8 @@ bool ImGui::BeginComboPopup(ImGuiID popup_id, const ImRect& bb, ImGuiComboFlags 
     }
 
     // This is essentially a specialized version of BeginPopupEx()
-    char name[16];
-    ImFormatString(name, IM_ARRAYSIZE(name), "##Combo_%02d", g.BeginPopupStack.Size); // Recycle windows based on depth
+    char name[32];
+    ImFormatString(name, IM_ARRAYSIZE(name), "##Combo_%08X", popup_id); // Bully: retain separate scroll state for each combo.
 
     // Set position given a custom constraint (peak into expected window size so we can position it)
     // FIXME: This might be easier to express with an hypothetical SetNextWindowPosConstraints() function?
@@ -1735,11 +1735,16 @@ bool ImGui::BeginComboPopup(ImGuiID popup_id, const ImRect& bb, ImGuiComboFlags 
         IM_ASSERT(0);   // This should never happen as we tested for IsPopupOpen() above
         return false;
     }
+    // Popup activation resets scroll internally; restore this combo's own position.
+    if (IsWindowAppearing())
+        SetScrollY(GetStateStorage()->GetFloat(ImHashStr("BullyComboScroll"), 0.0f));
     return true;
 }
 
 void ImGui::EndCombo()
 {
+    if (!IsWindowAppearing())
+        GetStateStorage()->SetFloat(ImHashStr("BullyComboScroll"), GetScrollY());
     EndPopup();
 }
 
@@ -1844,7 +1849,7 @@ bool ImGui::Combo(const char* label, int* current_item, bool (*items_getter)(voi
         return false;
 
     // Display items
-    // FIXME-OPT: Use clipper (but we need to disable it on the appearing frame to make sure our call to SetItemDefaultFocus() is processed)
+    // Bully: preserve the last scroll position instead of jumping to the selected item.
     bool value_changed = false;
     for (int i = 0; i < items_count; i++)
     {
@@ -1858,8 +1863,6 @@ bool ImGui::Combo(const char* label, int* current_item, bool (*items_getter)(voi
             value_changed = true;
             *current_item = i;
         }
-        if (item_selected)
-            SetItemDefaultFocus();
         PopID();
     }
 

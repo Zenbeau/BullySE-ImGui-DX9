@@ -104,6 +104,20 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 	// Keep backend input state current even while the menu is hidden.
 	if (gui::setup && isBackBuffer)
 	{
+		// This shortcut bypasses TrainerHotkeyDown so it can re-enable hotkeys.
+		static bool disableHotkeysChordLast = false;
+		const bool disableHotkeysChordDown =
+			(GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 &&
+			(GetAsyncKeyState(VK_MENU) & 0x8000) != 0 &&
+			(GetAsyncKeyState(VK_HOME) & 0x8000) != 0;
+		if (disableHotkeysChordDown && !disableHotkeysChordLast)
+		{
+			const bool disabled = !disableAllHotkeys.load();
+			disableAllHotkeys.store(disabled);
+			PlayToggleSound(disabled);
+		}
+		disableHotkeysChordLast = disableHotkeysChordDown;
+
 		ModelSwap::Update();
 		gui::Render();
 	}

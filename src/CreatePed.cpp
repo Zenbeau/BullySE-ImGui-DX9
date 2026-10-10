@@ -348,8 +348,6 @@ static int DrawPedPicker(const char* pickerId, PedPickerState& state,
 	ImGui::SetNextItemWidth(450.0f * scale);
 	if (ImGui::BeginCombo("Ped Category", categories[category]))
 	{
-		if (ImGui::IsWindowAppearing())
-			ImGui::SetScrollY(0.0f);
 		for (int i = 0; i < categoryCount; ++i)
 			if (ImGui::Selectable(categories[i], category == i))
 				category = i;
@@ -386,18 +384,8 @@ static int DrawPedPicker(const char* pickerId, PedPickerState& state,
 	ImGui::SetNextItemWidth(450.0f * scale);
 	if (ImGui::BeginCombo("Select an option", selected >= 0 ? choices[selected].name : ""))
 	{
-		const bool justOpened = ImGui::IsWindowAppearing();
-		if (justOpened)
-		{
-			ImGui::SetScrollY(0.0f);
-			// A controller can navigate directly into the list without activating text editing.
-			if (!ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown))
-				ImGui::SetKeyboardFocusHere();
-		}
 		ImGui::SetNextItemWidth(350.0f * scale);
 		const bool searchChanged = ImGui::InputText(searchLabel, filter.InputBuf, IM_ARRAYSIZE(filter.InputBuf));
-		if (justOpened)
-			ImGui::SetItemDefaultFocus();
 		if (searchChanged)
 			filter.Build();
 		ImGui::Separator();
@@ -406,7 +394,7 @@ static int DrawPedPicker(const char* pickerId, PedPickerState& state,
 		ImGui::PushID(category);
 		if (ImGui::BeginChild("PedList", ImVec2(0.0f, listHeight)))
 		{
-			if (justOpened || searchChanged)
+			if (searchChanged)
 				ImGui::SetScrollY(0.0f);
 			bool anyMatches = false;
 			for (int i = 0; i < choiceCount; ++i)
