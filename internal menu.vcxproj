@@ -235,4 +235,10 @@
     <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(TargetDir)$(TargetName).asi" SkipUnchangedFiles="true" />
     <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(ProjectDir)..\Publish-ImGui.ps1&quot; -TargetPath &quot;$(TargetPath)&quot; -PublicRelativePath &quot;BullySE-ImGui-DX9&quot;" />
   </Target>
+<ItemGroup>
+    <ClInclude Include="src\TrainerMenuInput.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="src\TrainerRenderGate.h" />
+  </ItemGroup>
 </Project>

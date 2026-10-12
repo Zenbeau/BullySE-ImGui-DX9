@@ -1,3 +1,5 @@
+#include "TrainerRenderGate.h"
+#include "TrainerMenuInput.h"
 #include "TrainerLog.h"
 #include "hooks.h"
 #include "gui.h"
@@ -26,13 +28,13 @@ void hooks::Setup()
 
 	if (TRAINER_LOG_STATUS("MH_CreateHook EndScene", MH_CreateHook(
 		VirtualFunction(gui::device, 42),
-		&EndScene,
+		TrainerRenderGate::Create(VirtualFunction(gui::device, 42), reinterpret_cast<void*>(&EndScene), 1),
 		reinterpret_cast<void**>(&EndSceneOriginal)
 	))) throw std::runtime_error("Unable to hook EndScene()");
 	
 	if (TRAINER_LOG_STATUS("MH_CreateHook Reset", MH_CreateHook(
 		VirtualFunction(gui::device, 16),
-		&Reset,
+		TrainerRenderGate::Create(VirtualFunction(gui::device, 16), reinterpret_cast<void*>(&Reset), 2),
 		reinterpret_cast<void**>(&ResetOriginal)
 	))) throw std::runtime_error("Unable to hook Reset()");
 
@@ -51,6 +53,9 @@ void hooks::Destroy() noexcept
 	gui::RestoreWindowProcess();
 
 	TRAINER_LOG_STATUS("MH_DisableHook", MH_DisableHook(MH_ALL_HOOKS));
+
+	TrainerRenderGate::RetireAll();
+	TrainerRenderGate::WaitForCalls();
 
 	// MinHook stops new detour entries but does not wait for callbacks that were
 	// already executing. Do not unmap their code until every callback returns.
@@ -122,28 +127,23 @@ long __stdcall hooks::EndScene(IDirect3DDevice9* device) noexcept
 		gui::Render();
 	}
 	
-	static const auto returnAddress = _ReturnAddress();
+	static const auto returnAddress = TrainerRenderGate::Caller(_AddressOfReturnAddress(), 1);
 	const auto result = TRAINER_LOG_STATUS("Original EndScene", EndSceneOriginal(device, device));
 
 	// stop endscene from getting called twice (Cazz's code)
-	/*if (_ReturnAddress() != returnAddress)
+	/*if (TrainerRenderGate::Caller(_AddressOfReturnAddress(), 1) != returnAddress)
 		return result;*/
 
 	if (!gui::setup)
 		gui::SetupMenu(device);
+    if (!TrainerMenuInput::Ready()) return result;
 		
 	// Toggle GUI
-	if (GetAsyncKeyState(VK_INSERT) & 0x8000) {
-		if (!insertLast) {
-			gui::open = !gui::open;
-			TrainerLog::Menu(gui::open);
-			if (gui::open)
-				gui::CenterCursorInGameWindow();
-			insertLast = true;
-		}
-	}
-	else {
-		insertLast = false;
+	if (TrainerMenuInput::Pressed())
+	{
+		gui::open = !gui::open;
+		TrainerLog::Menu(gui::open);
+		if (gui::open) gui::CenterCursorInGameWindow();
 	}
 
 	gui::UpdateCursorClip();

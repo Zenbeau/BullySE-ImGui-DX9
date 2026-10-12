@@ -46,5 +46,6 @@ namespace Flight
     void SetCanDriveCarsPreference(bool enabled);
     void Deactivate();
     bool CleanupComplete();
+    bool PrepareUnloadOnGameThread();
 }
 void HandleEmergencyVehicleExit();

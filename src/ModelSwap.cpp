@@ -319,6 +319,11 @@ static bool KeepRatPlayerUnarmed(uintptr_t player) noexcept
 
 static void ClearSwappedModelControls(uintptr_t playerObj, bool keepLoaded = false)
 {
+	// SetModelAndTraits preserves explicit tree paths at actions +4C0/+500.
+	// Remove our retained Player override before forgetting its owner, so the
+	// next full model swap rebuilds from that model's native action definition.
+	const bool clearOwnedActionTree = playerObj &&
+		(retainedControlPlayer == playerObj || russellTreeOwner == playerObj);
 	retainedControlPlayer = 0;
 	retainedPlayerAINode = 0;
 	retainedActionRootNode = 0;
@@ -350,8 +355,12 @@ static void ClearSwappedModelControls(uintptr_t playerObj, bool keepLoaded = fal
 		hooks::russellStrikeBranches[i].store(0, std::memory_order_release);
 		hooks::russellStrikeMoves[i].store(0, std::memory_order_release);
 	}
-	if (russellTreeOwner == playerObj)
+	if (clearOwnedActionTree)
+	{
 		Set_Ped_Action_Tree(playerObj, nullptr, nullptr);
+		TrainerLog::Write("Swap controls: cleared trainer-owned action-tree override for player=%p.",
+			reinterpret_cast<void*>(playerObj));
+	}
 	russellTreeOwner = 0;
 	ReleaseRussellAnimations(keepLoaded);
 	ReleaseAuthorityAnimations(keepLoaded);
@@ -1233,6 +1242,10 @@ namespace
 	}
 
 	uintptr_t playerKissEntryNodes[3]{};
+	uintptr_t playerRomanticGiftEntryNodes[6]{};
+	uintptr_t playerSharedGiftEntryNodes[3]{};
+	uintptr_t playerFlirtEntryNode = 0;
+	uintptr_t playerNormalGreetNode = 0;
 	uintptr_t femaleStudentReversalNodes[2]{};
 	uintptr_t teacherGrabBreakNode = 0;
 
@@ -1290,11 +1303,59 @@ namespace
 		~ScopedAuthorityPerception() noexcept { if (playerType) *playerType = savedType; }
 	};
 
-	bool BlockNonNativeTeacherKiss(uintptr_t node, uintptr_t context) noexcept
+	bool NativeAdultIntimacyContext(uintptr_t context) noexcept
 	{
-		// Block only entry, never interrupt an already active pair.
-		return node && std::find(std::begin(playerKissEntryNodes), std::end(playerKissEntryNodes), node) != std::end(playerKissEntryNodes) &&
-			NativeFemaleTeacherContext(context);
+		if (!context || dllUnloading.load(std::memory_order_acquire))
+			return false;
+		const uint16_t model = hooks::nativeSpeechModel.load(std::memory_order_acquire);
+		const uintptr_t ped = *reinterpret_cast<uintptr_t*>(context + 8);
+		// This is the applied native-controls mode, not the menu checkbox's pending value.
+		if (!model || !ped || ped != *reinterpret_cast<uintptr_t*>(modulebase + 0x81AEA8) ||
+			*reinterpret_cast<uint16_t*>(ped + 0x10E) != model)
+			return false;
+		const uintptr_t actions = *reinterpret_cast<uintptr_t*>(ped + 0x2E0);
+		if (!actions || context != actions + 0x300)
+			return false;
+		const uintptr_t info = reinterpret_cast<const uintptr_t*>(modulebase + 0x867738)[model];
+		if (!info)
+			return false;
+		const int type = *reinterpret_cast<const int*>(info + 0x4C);
+		if (type == 8) // All teachers, including alternate models.
+			return true;
+		const char* path = *reinterpret_cast<const char**>(info + 0x64);
+		// Civilian/shopkeeper categories also contain dogs: exclude animal trees.
+		return (type == 9 || type == 10) && !*reinterpret_cast<const uint8_t*>(info + 0x50) &&
+			path && std::strncmp(path, "/Global/AN_", 11) != 0;
+	}
+
+	bool HideNativeAdultRomanticHud() noexcept
+	{
+		const uintptr_t player = *reinterpret_cast<uintptr_t*>(modulebase + 0x81AEA8);
+		const uintptr_t actions = player ? *reinterpret_cast<uintptr_t*>(player + 0x2E0) : 0;
+		return actions && NativeAdultIntimacyContext(actions + 0x300);
+	}
+
+	bool BlockNonNativeAdultIntimacy(uintptr_t node, uintptr_t context) noexcept
+	{
+		// Block only entry, never interrupt an already active pair or consume gifts.
+		if (!node || !NativeAdultIntimacyContext(context))
+			return false;
+		if (node == playerFlirtEntryNode ||
+			std::find(std::begin(playerKissEntryNodes), std::end(playerKissEntryNodes), node) != std::end(playerKissEntryNodes) ||
+			std::find(std::begin(playerRomanticGiftEntryNodes), std::end(playerRomanticGiftEntryNodes), node) != std::end(playerRomanticGiftEntryNodes))
+			return true;
+		if (std::find(std::begin(playerSharedGiftEntryNodes), std::end(playerSharedGiftEntryNodes), node) == std::end(playerSharedGiftEntryNodes))
+			return false;
+		// SharedGive also handles non-romantic gifts. Restrict it only for girl targets;
+		// money/bribe branches and other social interactions retain their normal routing.
+		using GetTargetFn = uintptr_t(__thiscall*)(uintptr_t);
+		const uintptr_t target = reinterpret_cast<GetTargetFn>(modulebase + 0x97100)(
+			*reinterpret_cast<uintptr_t*>(context + 8));
+		if (!target || (*reinterpret_cast<const uint8_t*>(target + 0x108) & 7) != 3)
+			return false;
+		const uint16_t targetModel = *reinterpret_cast<const uint16_t*>(target + 0x10E);
+		const uintptr_t targetInfo = reinterpret_cast<const uintptr_t*>(modulebase + 0x867738)[targetModel];
+		return targetInfo && *reinterpret_cast<const uint8_t*>(targetInfo + 0x50) != 0;
 	}
 
 	bool TryNativeTeacherGrabDefense(uintptr_t node, uintptr_t context, uintptr_t& move) noexcept
@@ -1323,6 +1384,20 @@ namespace
 		const uintptr_t current = actions ? *reinterpret_cast<uintptr_t*>(actions + 0x268) : 0;
 		return std::any_of(controls->authorityRestraintGivers.begin(), controls->authorityRestraintGivers.end(),
 			[current](uintptr_t giver) { return InNativeBranch(current, giver); });
+	}
+
+	uintptr_t SelectNativeAdultGreeting(uintptr_t context, bool greet, uintptr_t social) noexcept
+	{
+		if (!greet || !playerNormalGreetNode || !NativeAdultIntimacyContext(context))
+			return social;
+		using GetTargetFn = uintptr_t(__thiscall*)(uintptr_t);
+		const uintptr_t target = reinterpret_cast<GetTargetFn>(modulebase + 0x97100)(
+			*reinterpret_cast<const uintptr_t*>(context + 8));
+		if (!target || (*reinterpret_cast<const uint8_t*>(target + 0x108) & 7) != 3)
+			return social;
+		const uint16_t model = *reinterpret_cast<const uint16_t*>(target + 0x10E);
+		const uintptr_t info = reinterpret_cast<const uintptr_t*>(modulebase + 0x867738)[model];
+		return info && *reinterpret_cast<const uint8_t*>(info + 0x50) ? playerNormalGreetNode : social;
 	}
 
 	bool TryNativePedSocial(uintptr_t context, uintptr_t& move) noexcept
@@ -1387,7 +1462,14 @@ namespace
 		// independently of the down flags. Clear both histories for this press:
 		// stale negative history otherwise selects NegativeReaction before greet.
 		*reinterpret_cast<float*>(actions + 0x58) = 0.0f;
-		move = hooks::EvaluateActionBranchOriginal(reinterpret_cast<void*>(social), context);
+		// The kiss/gift HUD slot does not satisfy normal greet's parent visibility
+		// condition. Select its native greeting bank directly for these adult peds:
+		// its wave tracks and Greet_Speech still use the existing voice recycler.
+		const uintptr_t selectedSocial = SelectNativeAdultGreeting(context, greet, social);
+		move = hooks::EvaluateActionBranchOriginal(reinterpret_cast<void*>(selectedSocial), context);
+		if (greet && selectedSocial != social)
+			TrainerLog::Write("Native adult greet press: model=%u bank=%p move=%p.", model,
+				reinterpret_cast<void*>(selectedSocial), reinterpret_cast<void*>(move));
 		std::memcpy(reinterpret_cast<void*>(actions + 0x2C), positive, sizeof(positive));
 		std::memcpy(reinterpret_cast<void*>(actions + 0x50), negative, sizeof(negative));
 		if (!move)
@@ -1502,6 +1584,8 @@ namespace
 		{
 			const char* const* names = reinterpret_cast<const char* const*>(modulebase + 0x6E74E8);
 			const char* name = originalEvent < SpeechEventCount ? names[originalEvent] : nullptr;
+			const bool plainAdultGreet = name && std::strncmp(name, "PLAYER_FLIRT", 12) == 0 &&
+				HideNativeAdultRomanticHud();
 			const char* generalEvent = nullptr;
 			if (name && std::strncmp(name, "PLAYER_TAUNT", 12) == 0)
 				generalEvent = "TAUNT";
@@ -1510,12 +1594,12 @@ namespace
 			else if (name && std::strncmp(name, "PLAYER_APOLOGY", 14) == 0)
 				generalEvent = "TAUNT_RESPONSE_PLEAD";
 			else if (name && std::strncmp(name, "PLAYER_FLIRT", 12) == 0)
-				generalEvent = "MAKE_OUT_READY";
+				generalEvent = plainAdultGreet ? "GREET" : "MAKE_OUT_READY";
 
 			const uint32_t candidates[] = {
-				name && std::strncmp(name, "PLAYER_", 7) == 0
+				!plainAdultGreet && name && std::strncmp(name, "PLAYER_", 7) == 0
 					? FindSpeechEvent(name + 7) : InvalidSpeechEvent,
-				FindSpeechEvent(generalEvent), originalEvent
+				FindSpeechEvent(generalEvent), plainAdultGreet ? InvalidSpeechEvent : originalEvent
 			};
 			int* speechResult = reinterpret_cast<int*>(reinterpret_cast<uintptr_t>(manager) + 0xA88);
 			for (uint32_t candidate : candidates)
@@ -1527,6 +1611,9 @@ namespace
 					generalEvent && (std::strcmp(generalEvent, "GREET") == 0 ||
 						std::strcmp(generalEvent, "TAUNT") == 0));
 				uint32_t* result = invoke(candidate);
+				if (plainAdultGreet)
+					TrainerLog::Write("Native adult greet speech: model=%u event=%u result=%d.",
+						nativeModel, candidate, *speechResult);
 				if (*speechResult == 0)
 					return result;
 			}
@@ -1856,6 +1943,29 @@ void ModelSwap::InstallHooks()
 		"/Global/Player/Social_Actions/MakeOut/MakeOut/GrappleAttempt" };
 	for (size_t i = 0; i < 3; ++i)
 		playerKissEntryNodes[i] = findNode(kissEntries[i], 0);
+	const char* romanticGiftEntries[] = {
+		"/Global/Player/Social_Actions/GIVE/Flower",
+		"/Global/Player/Social_Actions/GIVE/Flower/GiveExecute",
+		"/Global/Player/Social_Actions/GIVE/Chocolates",
+		"/Global/Player/Social_Actions/GIVE/Chocolates/GiveExecute",
+		"/Global/Player/Gifts/GiveFlowers/Give_Attempt/GiveInitiate",
+		"/Global/Player/Gifts/GiveChocolates/GiveChocolateBox/Give_Attempt" };
+	for (size_t i = 0; i < std::size(romanticGiftEntries); ++i)
+		playerRomanticGiftEntryNodes[i] = findNode(romanticGiftEntries[i], 0);
+	const char* sharedGiftEntries[] = {
+		"/Global/Player/Social_Actions/GIVE/UseOverride",
+		"/Global/Player/Social_Actions/GIVE/SharedGive",
+		"/Global/Player/Social_Actions/GIVE/SharedGive/Give_Attempt" };
+	for (size_t i = 0; i < std::size(sharedGiftEntries); ++i)
+		playerSharedGiftEntryNodes[i] = findNode(sharedGiftEntries[i], 0);
+	playerFlirtEntryNode = findNode("/Global/Player/Social_Actions/PositiveReaction/Flirt", 0);
+	playerNormalGreetNode = findNode("/Global/Player/Social_Actions/PositiveReaction/Greet/Greet", 0);
+	TrainerLog::Write("Native adult normal greeting: greet=%p flirt=%p.",
+		reinterpret_cast<void*>(playerNormalGreetNode), reinterpret_cast<void*>(playerFlirtEntryNode));
+	TrainerLog::Write("Native adult intimacy entries: kiss=%u/3 romantic-gift=%u/6 shared-gift=%u/3.",
+		static_cast<unsigned>(std::count_if(std::begin(playerKissEntryNodes), std::end(playerKissEntryNodes), [](uintptr_t n) { return n != 0; })),
+		static_cast<unsigned>(std::count_if(std::begin(playerRomanticGiftEntryNodes), std::end(playerRomanticGiftEntryNodes), [](uintptr_t n) { return n != 0; })),
+		static_cast<unsigned>(std::count_if(std::begin(playerSharedGiftEntryNodes), std::end(playerSharedGiftEntryNodes), [](uintptr_t n) { return n != 0; })));
 	femaleStudentReversalNodes[0] = findNode("/Global/Actions/Grapples/GrappleReversals/StandingReversals/GirlNutKick", 0);
 	femaleStudentReversalNodes[1] = findNode("/Global/Actions/Grapples/GrappleReversals/StandingReversals/GirlNutKick/GIVE", 0);
 	teacherGrabBreakNode = findNode("/Global/Actions/Grapples/GrappleReversals/StandingReversals/GrappleBreak/Break_GIVE", 0);
@@ -1942,6 +2052,18 @@ void ModelSwap::InstallHooks()
 		reinterpret_cast<void*>(modulebase + 0x95590), &UpdateSocialInteraction,
 		reinterpret_cast<void**>(&UpdateSocialInteractionOriginal)
 	))) throw std::runtime_error("Unable to hook native social event update");
+	if (TRAINER_LOG_STATUS("MH_CreateHook DrawSocialGreet", MH_CreateHook(
+		reinterpret_cast<void*>(modulebase + 0x1566C0), &DrawSocialGreet,
+		reinterpret_cast<void**>(&DrawSocialGreetOriginal)
+	))) throw std::runtime_error("Unable to scope native adult greet icons");
+	if (TRAINER_LOG_STATUS("MH_CreateHook DrawSocialKiss", MH_CreateHook(
+		reinterpret_cast<void*>(modulebase + 0x155780), &DrawSocialKiss,
+		reinterpret_cast<void**>(&DrawSocialKissOriginal)
+	))) throw std::runtime_error("Unable to scope native adult kiss icons");
+	if (TRAINER_LOG_STATUS("MH_CreateHook DrawSocialFlirt", MH_CreateHook(
+		reinterpret_cast<void*>(modulebase + 0x155500), &DrawSocialFlirt,
+		reinterpret_cast<void**>(&DrawSocialFlirtOriginal)
+	))) throw std::runtime_error("Unable to scope native adult heart icons");
 	if (TRAINER_LOG_STATUS("MH_CreateHook IsCombatTargetEligible", MH_CreateHook(
 		reinterpret_cast<void*>(modulebase + 0x971D0), &IsCombatTargetEligible,
 		reinterpret_cast<void**>(&IsCombatTargetEligibleOriginal)
@@ -2042,7 +2164,7 @@ uintptr_t __fastcall hooks::EvaluateActionBranch(void* node, void*, uintptr_t co
 {
 	DllCallbackScope callbackScope;
 	ScopedAuthorityPerception perception(controller ? *reinterpret_cast<uintptr_t*>(controller + 8) : 0);
-	if (BlockNonNativeTeacherKiss(reinterpret_cast<uintptr_t>(node), controller))
+	if (BlockNonNativeAdultIntimacy(reinterpret_cast<uintptr_t>(node), controller))
 		return 0;
 	uintptr_t nativeMove = 0;
 	if (TryNativeTeacherGrabDefense(reinterpret_cast<uintptr_t>(node), controller, nativeMove))
@@ -2254,7 +2376,7 @@ uintptr_t __fastcall hooks::EvaluateActionNode(void* node, void*, uintptr_t cont
 {
 	DllCallbackScope callbackScope;
 	ScopedAuthorityPerception perception(context ? *reinterpret_cast<uintptr_t*>(context + 8) : 0);
-	if (BlockNonNativeTeacherKiss(reinterpret_cast<uintptr_t>(node), context))
+	if (BlockNonNativeAdultIntimacy(reinterpret_cast<uintptr_t>(node), context))
 		return 0;
 	uintptr_t specialMove = 0;
 	if (TryNativeTeacherGrabDefense(reinterpret_cast<uintptr_t>(node), context, specialMove))
@@ -2414,6 +2536,63 @@ uint8_t __fastcall hooks::UpdateSocialInteraction(uintptr_t social, void*) noexc
 	DllCallbackScope callbackScope;
 	ScopedAuthorityPerception perception(social ? *reinterpret_cast<uintptr_t*>(social + 4) : 0);
 	return UpdateSocialInteractionOriginal(social);
+}
+
+void __fastcall hooks::DrawSocialGreet(uintptr_t widget, void*) noexcept
+{
+	DllCallbackScope callbackScope;
+	if (!HideNativeAdultRomanticHud())
+	{
+		DrawSocialGreetOriginal(widget);
+		return;
+	}
+	// Render the normal greeting variant, even if this slot was selected for
+	// an errand/romance. Restore the widget and texture immediately afterward.
+	auto& alternate = *reinterpret_cast<uint8_t*>(widget + 0x40);
+	const uint8_t savedAlternate = alternate;
+	alternate = 0;
+	auto& flirt = *reinterpret_cast<uintptr_t*>(modulebase + 0x866EF0);
+	const uintptr_t savedFlirt = flirt;
+	const uintptr_t wave = *reinterpret_cast<uintptr_t*>(modulebase + 0x866E8C);
+	if (wave)
+		flirt = wave;
+	DrawSocialGreetOriginal(widget);
+	flirt = savedFlirt;
+	alternate = savedAlternate;
+}
+
+void __fastcall hooks::DrawSocialKiss(uintptr_t widget, void*) noexcept
+{
+	DllCallbackScope callbackScope;
+	if (HideNativeAdultRomanticHud())
+	{
+		// Preserve this widget's layout and availability. Calling the greet
+		// renderer on a kiss widget interprets unrelated data as the errands flag.
+		auto& kiss = *reinterpret_cast<uintptr_t*>(modulebase + 0x866EF8);
+		const uintptr_t saved = kiss;
+		const uintptr_t wave = *reinterpret_cast<uintptr_t*>(modulebase + 0x866E8C);
+		if (wave) kiss = wave;
+		DrawSocialKissOriginal(widget);
+		kiss = saved;
+		return;
+	}
+	DrawSocialKissOriginal(widget);
+}
+
+void __fastcall hooks::DrawSocialFlirt(uintptr_t widget, void*) noexcept
+{
+	DllCallbackScope callbackScope;
+	if (!HideNativeAdultRomanticHud())
+	{
+		DrawSocialFlirtOriginal(widget);
+		return;
+	}
+	auto& heart = *reinterpret_cast<uintptr_t*>(modulebase + 0x866EF4);
+	const uintptr_t saved = heart;
+	const uintptr_t wave = *reinterpret_cast<uintptr_t*>(modulebase + 0x866E8C);
+	if (wave) heart = wave;
+	DrawSocialFlirtOriginal(widget);
+	heart = saved;
 }
 
 uint32_t __fastcall hooks::IsCombatTargetEligible(uintptr_t ped, void*, uintptr_t target,

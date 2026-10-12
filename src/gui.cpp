@@ -1,3 +1,5 @@
+#define TRAINER_MENU_INPUT_IMPLEMENTATION
+#include "TrainerMenuInput.h"
 #include "TrainerLog.h"
 #include <stdexcept>
 #include <vector>
@@ -2428,6 +2430,7 @@ void gui::SetupMenu(LPDIRECT3DDEVICE9 device) noexcept
 		GetCurrentThreadId(), GetWindowThreadProcessId(window, nullptr), params.BehaviorFlags);
 	TrainerLog::Window(window);
 
+	originalWindowProcess = reinterpret_cast<WNDPROC>(GetWindowLongPtr(window, GWLP_WNDPROC));
 	originalWindowProcess = reinterpret_cast<WNDPROC>(
 		TRAINER_LOG_WIN32("SetWindowLongPtr", SetWindowLongPtr(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(WindowProcess)))
 		);
@@ -2450,12 +2453,13 @@ void gui::SetupMenu(LPDIRECT3DDEVICE9 device) noexcept
 	// font selection and size handled here
 	fontManager.LoadFont(io);
 
-	TRAINER_LOG_BOOL("ImGui_ImplWin32_Init", ImGui_ImplWin32_Init(window));
-	TRAINER_LOG_BOOL("ImGui_ImplDX9_Init", ImGui_ImplDX9_Init(device));
+	const bool menuPlatformReady = TRAINER_LOG_BOOL("ImGui_ImplWin32_Init", ImGui_ImplWin32_Init(window));
+	const bool menuRendererReady = TRAINER_LOG_BOOL("ImGui_ImplDX9_Init", ImGui_ImplDX9_Init(device));
 
 	TRAINER_LOG_BOOL("ImGui_ImplDX9_CreateDeviceObjects", ImGui_ImplDX9_CreateDeviceObjects());
 		
 	setup = true;
+    TrainerMenuInput::SetReady(menuPlatformReady && menuRendererReady);
 	TrainerLog::Write("ImGui DX9 renderer initialization completed; window valid=%s.", IsWindow(window) ? "yes" : "no");
 	TrainerLog::Flush();
 }
@@ -2560,12 +2564,13 @@ bool gui::PrepareUnloadOnGameThread() noexcept
         DeactivateAllCheats();
         flightCleanupRequested = true;
 	}
-	if (!Flight::CleanupComplete()) return false;
+	if (!Flight::PrepareUnloadOnGameThread()) return false;
 	return ModelSwap::PrepareUnloadOnGameThread();
 }
 
 void gui::Destroy() noexcept
 {
+    TrainerMenuInput::SetReady(false);
 	// ******* Cheats related... Restore bytes back when uninjecting cheat ******** //
 	ReleaseCursorClip();
 	RestoreCustomFpsLimit();
@@ -2760,7 +2765,7 @@ static void align_text(const char* text = nullptr,
             "Alt + Numpad 7",
             "Alt + Numpad 8",
             "Alt + Numpad 9",
-            "Ctrl + Alt + Home",
+            "Ctrl+Alt+Home",
             "Ctrl + F1",
             "Ctrl + F2",
             "Ctrl + F3",
@@ -2888,7 +2893,8 @@ void PlayToggleSound(bool toggle)
 //}
 
 void gui::Render() noexcept
-{	
+{
+    if (!TrainerMenuInput::Ready()) return;
 	ImGuiIO& io = ImGui::GetIO();
 	fontManager.UpdateFont(io);
 
@@ -2939,7 +2945,10 @@ void gui::Render() noexcept
 		const float menuTransparency = fontManager.GetMenuTransparency();
 
 		ImGui::PushStyleColor(ImGuiCol_Text, accentColor);
-		ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ScaledMenuColor(darkNeutralColor, 1.0f, 180.0f / 255.0f));
+		const ImVec4 titleBackground = ScaledMenuColor(darkNeutralColor, 1.0f, 1.0f - menuTransparency);
+		ImGui::PushStyleColor(ImGuiCol_TitleBg, titleBackground);
+		ImGui::PushStyleColor(ImGuiCol_TitleBgActive, titleBackground);
+		ImGui::PushStyleColor(ImGuiCol_TitleBgCollapsed, titleBackground);
 		ImGui::PushStyleColor(ImGuiCol_WindowBg, ScaledMenuColor(windowBackgroundColor, 1.0f, 1.0f - menuTransparency));
 		ImGui::PushStyleColor(ImGuiCol_ResizeGrip, ScaledMenuColor(accentColor, 0.60f, 180.0f / 255.0f));
 		ImGui::PushStyleColor(ImGuiCol_ResizeGripActive, ScaledMenuColor(darkNeutralColor, 1.0f, 180.0f / 255.0f));
@@ -2952,7 +2961,7 @@ void gui::Render() noexcept
 			ImGui::SetNextWindowFocus();
 		if (ImGui::Begin("Bully: Scholarship Edition (ImGui Trainer)", NULL, ImGuiWindowFlags_NoCollapse))
 		{
-			ImGui::PopStyleColor(6);
+			ImGui::PopStyleColor(8);
 			ImGui::PushStyleColor(ImGuiCol_Text, textColor);
 			ImGui::PushStyleColor(ImGuiCol_PopupBg, ScaledMenuColor(windowBackgroundColor, 1.0f, 1.0f - menuTransparency));
 			ImGui::PushStyleColor(ImGuiCol_CheckMark, accentColor);
@@ -3417,7 +3426,7 @@ void gui::Render() noexcept
 					align_text("Numpad 6");
 					if (ImGui::Checkbox("Vehicle Speed", &toggle5)) PlayToggleSound(toggle5);
 					ImGui::SameLine();
-					HelpMarker("Horizontal movement. Enable Vehicle Fly separately to float and move vertically.\n\nKeyboard:\nhold Left Shift and control direction with mouse\nT - Speed up\nG - Slow down\n\nController:\nhold A and control direction with left stick");
+					HelpMarker("Horizontal movement. Enable Vehicle Fly separately to float and move vertically. Move the controller's left stick gently for slower movement, or push it farther for faster movement.\n\nKeyboard:\nhold Left Shift and control direction with mouse\nT - Speed up\nG - Slow down\n\nController:\nhold A and control direction with left stick");
 					if (ImGui::Checkbox("Vehicle Fly", &toggle16)) PlayToggleSound(toggle16);
 					ImGui::SameLine();
 					HelpMarker("Float and move vertically. Enable Vehicle Speed separately for horizontal movement.\n\nKeyboard:\nSpacebar - Upwards\nCaps Lock - Downwards\nT - Speed up\nG - Slow down\n\nController:\nB - Upwards\nD-pad down - Downwards");
@@ -3800,7 +3809,7 @@ void gui::Render() noexcept
 						DeactivateAllCheats();
 						PlayToggleSound(false);
 					}
-					align_text("Ctrl + Alt + Home");
+					align_text("Ctrl+Alt+Home");
 					bool hotkeysDisabled = disableAllHotkeys.load();
 					if (ImGui::Checkbox("Disable all hotkeys", &hotkeysDisabled))
 					{
@@ -3808,7 +3817,7 @@ void gui::Render() noexcept
 						PlayToggleSound(hotkeysDisabled);
 					}
 					ImGui::SameLine();
-                    HelpMarker("Blocks cheat toggle and action shortcuts. Enabled cheats remain active, including movement controls. Ctrl + Alt + Home always toggles this setting. Menu toggle and unload remain available.");
+                    HelpMarker("Blocks cheat toggle and action shortcuts. Enabled cheats remain active, including movement controls. Ctrl+Alt+Home always toggles this setting. Menu toggle and unload remain available.");
                     ImGui::NewLine();
 					align_text("Alt + Numpad 4");
 					if (ImGui::Checkbox("Classroom Cheats", &toggle12))
@@ -3952,6 +3961,8 @@ LRESULT CALLBACK WindowProcess(
 ) 
 {
 	DllCallbackScope callbackScope;
+    if (!TrainerMenuInput::Ready())
+        return gui::originalWindowProcess ? CallWindowProc(gui::originalWindowProcess, window, message, wideParam, longParam) : DefWindowProc(window, message, wideParam, longParam);
 	if (dllUnloading.load(std::memory_order_acquire))
 	{
 		return CallWindowProc(

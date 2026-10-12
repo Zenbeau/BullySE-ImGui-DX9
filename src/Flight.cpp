@@ -554,7 +554,7 @@ void StopHorizontal(uintptr_t entity, bool player)
     *(float*)(entity + 0x124) = *(float*)(entity + 0x128) = 0.0f;
     if (player) *(float*)(entity + 0x1708) = *(float*)(entity + 0x170C) = 0.0f;
 }
-void CleanupOnPhysicsThread()
+void CleanupOnGameThread()
 {
     const uintptr_t player = *(uintptr_t*)(modulebase + 0x81AEA8);
     if (player && player == movedPlayer && playerMoved) StopHorizontal(player, true);
@@ -626,7 +626,7 @@ void PrepareVehicle(uintptr_t entity)
 void __fastcall IntegrateVehicle(uintptr_t entity, void*)
 {
     DllCallbackScope scope;
-    if (cleanupRequested.exchange(false)) CleanupOnPhysicsThread();
+    if (cleanupRequested.exchange(false)) CleanupOnGameThread();
     PrepareVehicle(entity);
     BYTE& flags = *(BYTE*)(entity + 0x1BC);
     const BYTE originalGravity = flags & 2;
@@ -728,6 +728,14 @@ bool Flight::CleanupComplete()
 {
     return cleanupComplete.load();
 }
+bool Flight::PrepareUnloadOnGameThread()
+{
+    // EndScene runs on the same game thread after simulation. It continues
+    // during menus, where physics callbacks cannot service this request.
+    // Reuse the existing restoration rather than waiting for another update.
+    if (cleanupRequested.exchange(false)) CleanupOnGameThread();
+    return cleanupComplete.load();
+}
 bool Flight::InstallNativeHooks()
 {
     const wchar_t* libraries[] = {L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll"};
@@ -764,7 +772,7 @@ _declspec(naked) void VehicleGravityHook()
 }
 void __fastcall ApplyFlyPhysicsVelocity(uintptr_t entity)
 {
-    if (cleanupRequested.exchange(false)) CleanupOnPhysicsThread();
+    if (cleanupRequested.exchange(false)) CleanupOnGameThread();
     const uintptr_t player = *(uintptr_t*)(modulebase+0x81AEA8);
     if (!player || entity != player) return;
     playerFlyActive = false;

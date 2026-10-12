@@ -30,6 +30,13 @@ namespace hooks
 	using UpdateSocialInteractionFn = uint8_t(__thiscall*)(uintptr_t);
 	inline UpdateSocialInteractionFn UpdateSocialInteractionOriginal = nullptr;
 	uint8_t __fastcall UpdateSocialInteraction(uintptr_t social, void*) noexcept;
+	using DrawSocialAvailabilityFn = void(__thiscall*)(uintptr_t);
+	inline DrawSocialAvailabilityFn DrawSocialGreetOriginal = nullptr;
+	inline DrawSocialAvailabilityFn DrawSocialKissOriginal = nullptr;
+	inline DrawSocialAvailabilityFn DrawSocialFlirtOriginal = nullptr;
+	void __fastcall DrawSocialGreet(uintptr_t widget, void*) noexcept;
+	void __fastcall DrawSocialKiss(uintptr_t widget, void*) noexcept;
+	void __fastcall DrawSocialFlirt(uintptr_t widget, void*) noexcept;
 	using IsCombatTargetEligibleFn = uint32_t(__thiscall*)(uintptr_t, uintptr_t, uint32_t, uint8_t, uint8_t);
 	inline IsCombatTargetEligibleFn IsCombatTargetEligibleOriginal = nullptr;
 	uint32_t __fastcall IsCombatTargetEligible(uintptr_t ped, void*, uintptr_t target,
